@@ -212,8 +212,8 @@ not.
 Anyone may build the image from this recipe. GitHub Actions builds both PHP versions, natively on `linux/amd64` and
 `linux/arm64`, on every commit to `master` and each week (`.github/workflows/build.yml`), into a private staging
 package. A weekly build that fails only because a download failed is run once more the next day
-(`.github/workflows/second-run.yml`). Mamluk checks each build's provenance, then copies the images by digest and signs the images Kipchak
-Enterprise customers receive. Builds you make yourself are your own: they are not signed by Mamluk and are not
+(`.github/workflows/second-run.yml`). Mamluk checks each build's provenance, then copies the images by digest and
+signs the images Kipchak Enterprise customers receive. Builds you make yourself are your own: they are not signed by Mamluk and are not
 covered by support under an Order.
 
 To build by hand:
