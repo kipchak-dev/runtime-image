@@ -103,6 +103,39 @@ cases() {
 	runs "$MONDAY"; jobs 'del(.jobs[3].steps)'; unreadable "a job without its steps"
 }
 
+# The calls to GitHub themselves, with a stand-in for curl that records its arguments and standard input and answers
+# from the same files: the token is never an argument, and a second run is a POST to build.yml's dispatches.
+mkdir -p "$W/bin"
+cat > "$W/bin/curl" <<'CURL'
+#!/bin/sh
+printf '%s\n' "$*" >> "$CALLS/args"
+cat >> "$CALLS/stdin"
+for url in "$@"; do :; done
+case "$url" in */dispatches) exit "${DISPATCH_STATUS:-0}" ;; esac
+cat "$CALLS/api/$(printf '%s' "${url#https://api.github.com/}" | tr '/?=&' '____')"
+CURL
+chmod +x "$W/bin/curl"
+TOKEN=test-token-not-real
+live() { # live [SCRIPT]
+	rm -f "$W/args" "$W/stdin"
+	env -u API_DIR PATH="$W/bin:$PATH" CALLS="$W" NOW="$TUE" REPO=kipchak-dev/runtime-image GITHUB_TOKEN="$TOKEN" START=true \
+		sh "${1:-$HERE/decide.sh}" > "$W/log" 2>&1; rc=$?
+}
+check_live() { # check_live: the last live call started the second run and kept the token off curl's arguments
+	[ "$rc" = 0 ] && ! grep -qF "$TOKEN" "$W/args" && [ "$(grep -c "^Authorization: Bearer $TOKEN\$" "$W/stdin")" = 3 ] \
+		&& grep -qF -- "-X POST -d {\"ref\":\"master\",\"inputs\":{\"second_run_of\":\"$ID\"}} https://api.github.com/repos/kipchak-dev/runtime-image/actions/workflows/build.yml/dispatches" "$W/args"
+}
+runs "$MONDAY"; live
+if check_live; then echo "ok: the live calls: two reads and one start, the token on standard input only"
+else echo "FAIL: the live calls"; sed 's/^/    /' "$W/log"; fail=1; fi
+runs "$MONDAY"; DISPATCH_STATUS=22; export DISPATCH_STATUS; live; unset DISPATCH_STATUS
+if [ "$rc" != 0 ] && grep -q 'did not accept' "$W/log"; then echo "ok: fails closed: GitHub refuses the start"
+else echo "FAIL: a refused start passed"; fail=1; fi
+sed 's/-H @- \\$/-H "Authorization: Bearer $GITHUB_TOKEN" \\/' "$HERE/decide.sh" > "$W/argv.sh"
+runs "$MONDAY"; live "$W/argv.sh"
+if cmp -s "$W/argv.sh" "$HERE/decide.sh" || check_live; then echo "FAIL: control: a token passed as an argument is not caught"; fail=1
+else echo "ok: control: a token passed as an argument is caught"; fi
+
 cases
 echo "--- control: a decision that ignores the mark"
 sed 's/\[.steps\[\] | select(.name == "Mark a retry that failed on a download" and .conclusion == "success")\] | length) != 1/false)/' \

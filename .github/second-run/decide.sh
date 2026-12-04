@@ -19,13 +19,16 @@ REPO="${REPO:?REPO must name the repository}"
 START="${START:-false}"
 now="${NOW:-$(date -u +%s)}"
 
+gh_curl() { # gh_curl ARGS...: curl with the run's token, which reaches it on standard input, never as an argument
+	printf 'Authorization: Bearer %s\n' "${GITHUB_TOKEN:?}" | curl -fsS --max-time 60 -H @- \
+		-H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "$@"
+}
 api() { # api PATH: GitHub's answer for PATH
 	if [ -n "${API_DIR:-}" ]; then
 		cat "$API_DIR/$(printf '%s' "$1" | tr '/?=&' '____')"
 		return
 	fi
-	curl -fsS --max-time 60 -H "Authorization: Bearer ${GITHUB_TOKEN:?}" -H 'Accept: application/vnd.github+json' \
-		-H 'X-GitHub-Api-Version: 2022-11-28' "https://api.github.com/$1"
+	gh_curl "https://api.github.com/$1"
 }
 start() { # start RUN_ID: starts build.yml on master, naming the run it repeats
 	body="$(jq -cn --arg id "$1" '{ref: "master", inputs: {second_run_of: $id}}')"
@@ -33,8 +36,7 @@ start() { # start RUN_ID: starts build.yml on master, naming the run it repeats
 		printf '%s\n' "$body" >> "$API_DIR/started"
 		return
 	fi
-	curl -fsS --max-time 60 -X POST -H "Authorization: Bearer ${GITHUB_TOKEN:?}" -H 'Accept: application/vnd.github+json' \
-		-H 'X-GitHub-Api-Version: 2022-11-28' -d "$body" "https://api.github.com/repos/$REPO/actions/workflows/build.yml/dispatches"
+	gh_curl -X POST -d "$body" "https://api.github.com/repos/$REPO/actions/workflows/build.yml/dispatches"
 }
 stop() { echo "second-run: $1 Nothing is started." >&2; exit 1; }
 not_due() { echo "second-run: not due: $1"; exit 0; }
