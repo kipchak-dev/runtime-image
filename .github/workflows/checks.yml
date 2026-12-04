@@ -45,6 +45,8 @@ jobs:
         run: sh .github/lint/triggers-test.sh && sh .github/lint/triggers.sh .github/workflows
       - name: Every action is pinned by a full commit SHA
         run: sh .github/lint/pinned-actions-test.sh && sh .github/lint/pinned-actions.sh .github
+      - name: A retry that fails on a download is marked, and nothing else is (K-REG-1)
+        run: sh .github/lint/retry-mark-test.sh
       - name: actionlint 1.7.12, checked against its published digest
         run: |
           set -eu

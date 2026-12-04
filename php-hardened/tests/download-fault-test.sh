@@ -18,6 +18,8 @@ expect() { # expect retry|no NAME
 	if [ "$got" = "$1" ]; then echo "ok: $2 -> $1"; else echo "FAIL: $2 -> $got, expected $1"; fail=1; fi
 }
 
+NOV30="#58 1.322 Could not download https://distfiles.alpinelinux.org/distfiles/v3.24/apk-tools-v3.0.11.tar.gz"
+
 cases() {
 	case_log "#27 26.86 ${ESC}[93m[08:38:04 WARNING] GitHub refused the token for https://api.github.com/repos/confluentinc/librdkafka/releases/latest; asking again without it${ESC}[0m" \
 		"#27 1055.3 ${ESC}[31m✘ Download failed: Download artifact 'librdkafka' failed. Please check your internet connection and try again.${ESC}[0m" \
@@ -46,6 +48,14 @@ cases() {
 	case_log "#27 162.0 sumdb-prove: 458 answers verified against 2 tree note(s), online and offline, one answer per client" \
 		"#27 1055.3 ✘ Download failed: Download artifact 'librdkafka' failed."
 	expect retry "a download fault after a passing sumdb-prove summary"
+	case_log "$NOV30"
+	expect retry "a source archive missing from Alpine's mirror (run 46433200533)"
+	for check in "No licence file in apk-tools-v3.0.11.tar.gz" "No licence text for Foo-1.0 (zlib)" \
+		"No copyright notice found in ca-certificates-20260413.tar.bz2" \
+		"Package foo is not known here: add where its source archive is, in alpine-licences.sh."; do
+		case_log "$NOV30" "#58 2.0 $check"
+		expect no "that download fault beside a failed licence check: ${check%% *} ${check#* }"
+	done
 }
 
 cases
@@ -56,6 +66,13 @@ CLASSIFIER="$W/always.sh" cases > "$W/control.out"
 if [ "$fail" -ne 0 ]; then echo "ok: control: the cases that must not retry catch a classifier that retries everything"
 else echo "FAIL: control: a classifier that retries everything passed"; before=1; fi
 fail="$before"
+
+echo "--- control: a classifier without the mirror's pattern"
+sed 's/|Could not download https:\/\/distfiles\\.alpinelinux\\.org\///' "$HERE/download-fault.sh" > "$W/no-mirror.sh"
+if grep -qE "^if grep -qE .*Could not download https" "$W/no-mirror.sh"; then echo "FAIL: control: the pattern was not removed"; fail=1; fi
+case_log "$NOV30"
+if CLASSIFIER="$W/no-mirror.sh" run; then echo "FAIL: control: without the pattern the 30 November log is still retried"; fail=1
+else echo "ok: control: without the pattern the 30 November log is not retried"; fi
 
 [ "$fail" -eq 0 ] && echo "download-fault: every case behaves as stated"
 exit "$fail"

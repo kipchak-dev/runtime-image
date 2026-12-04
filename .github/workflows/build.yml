@@ -13,6 +13,7 @@
 # Only a push to master, the weekly schedule and a manual run can build and publish: pull requests run
 # .github/workflows/checks.yml, which has no write permission.
 name: build
+run-name: ${{ inputs.second_run_of && format('build (second run of {0})', inputs.second_run_of) || '' }}
 
 on:
   push:
@@ -24,6 +25,13 @@ on:
   schedule:
     - cron: "17 3 * * 1"
   workflow_dispatch:
+    inputs:
+      # Set by .github/workflows/second-run.yml only: the Monday run that this run repeats. It names the run and nothing
+      # else.
+      second_run_of:
+        description: The number of the failed weekly run that this run repeats
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -143,7 +151,7 @@ jobs:
         run: |
           set -eu
           docker buildx history logs > "$RUNNER_TEMP/sources-attempt-1.log" 2>&1 || true
-          grep -aE 'Download failed|Failed to get GitHub|Could not clone|Source files not fetched' "$RUNNER_TEMP/sources-attempt-1.log" | tail -n 5 || true
+          grep -aE 'Download failed|Failed to get GitHub|Could not clone|Source files not fetched|Could not download' "$RUNNER_TEMP/sources-attempt-1.log" | tail -n 5 || true
           sh php-hardened/download-fault.sh "$RUNNER_TEMP/sources-attempt-1.log"
           sleep 600
       - name: Build the source set (retry after a download fault)
@@ -164,6 +172,19 @@ jobs:
             SOURCES_EPOCH=${{ needs.resolve.outputs.epoch }}
             SOURCES_SET=${{ matrix.php.set }}
           outputs: type=image,name=ghcr.io/kipchak-dev/runtime-builds,push-by-digest=true,name-canonical=true,push=true
+      # When the retry fails too, this says whether it failed on a download: the step succeeds only then, and the second
+      # run (.github/workflows/second-run.yml) reads its result (K-REG-1). A log equal to the first attempt's means the
+      # retry left no build of its own, so nothing is known about it and the step fails.
+      - name: Mark a retry that failed on a download
+        id: retry-fault
+        if: ${{ !cancelled() && steps.sources-retry.outcome == 'failure' }}
+        run: |
+          set -eu
+          docker buildx history logs > "$RUNNER_TEMP/sources-attempt-2.log" 2>&1
+          if cmp -s "$RUNNER_TEMP/sources-attempt-1.log" "$RUNNER_TEMP/sources-attempt-2.log"; then
+            echo "The retry left no build log of its own." >&2; exit 1
+          fi
+          sh php-hardened/download-fault.sh "$RUNNER_TEMP/sources-attempt-2.log"
       # Saves what this job downloaded, as soon as the source set is built or has failed, so that a re-run this week starts
       # from it; nothing later downloads. The
       # manifest is attested with this workflow's identity on this branch; the restore above accepts nothing else.
