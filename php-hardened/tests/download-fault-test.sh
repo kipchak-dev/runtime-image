@@ -25,6 +25,11 @@ cases() {
 	expect retry "librdkafka latest-release lookup refused (run 44885705000)"
 	case_log "#31 12.0 Source files not fetched for apk-tools 3.0.9-r0"
 	expect retry "an Alpine package's source files not fetched"
+	case_log "#31 8.0 Could not download https://distfiles.alpinelinux.org/distfiles/v3.24/apk-tools-v3.0.11.tar.gz, from the mirror or as the recipe names it"
+	expect retry "an Alpine licence archive neither on the mirror nor at the recipe's address"
+	case_log "#31 8.0 Could not download https://distfiles.alpinelinux.org/distfiles/v3.24/apk-tools-v3.0.11.tar.gz, from the mirror or as the recipe names it" \
+		"#31 9.0 No licence file in zlib-1.3.1.tar.gz"
+	expect no "that download fault and a licence check failure together"
 	case_log "#31 3.1 Could not clone aports from https://gitlab.alpinelinux.org/alpine/aports.git; trying the next host." \
 		"#31 9.2 Could not clone aports from any host."
 	expect retry "aports not cloned from any host"

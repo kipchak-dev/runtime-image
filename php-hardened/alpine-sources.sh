@@ -2,22 +2,29 @@
 # The exact Alpine sources of every package in the alpine image, for the source set (see NOTICE.md): for each origin,
 # its aports directory at the commit whose APKBUILD has the installed version, and the source files that names.
 # Runs in the alpine image, as root. Fails if any installed version has no matching aports commit, or a source file
-# cannot be fetched.
+# cannot be fetched. Given a second argument, a file of "origin version" lines, it fetches those only (alpine-licences.sh
+# does, for an archive the mirror does not hold). It then reads recent history only: the installed version is the one the
+# branch holds now, or held within that time, and the whole history takes many minutes to fetch. DIR is an absolute path.
 set -eu
-out="${1:?usage: alpine-sources.sh DIR}"
+out="${1:?usage: alpine-sources.sh DIR [ORIGINS]}"
+only="${2:-}"
 mkdir -p "${out}/aports" "${out}/distfiles"
 
 # origin version, for every installed package (apk v3).
-apk query --fields origin,version --installed '*' \
-	| awk '/^Origin: / { o = $2 } /^Version: / { v = $2 } /^$/ { if (o != "") print o, v; o = ""; v = "" } END { if (o != "") print o, v }' \
-	| sort -u > "${out}/ORIGINS.txt"
+if [ -n "${only}" ]; then
+	cp "${only}" "${out}/ORIGINS.txt"
+else
+	apk query --fields origin,version --installed '*' \
+		| awk '/^Origin: / { o = $2 } /^Version: / { v = $2 } /^$/ { if (o != "") print o, v; o = ""; v = "" } END { if (o != "") print o, v }' \
+		| sort -u > "${out}/ORIGINS.txt"
+fi
 
 apk add --no-cache -q abuild git > /dev/null
 branch="$(cut -d. -f1,2 /etc/alpine-release)-stable"
 # Alpine keeps a copy of every source file its packages are built from. abuild tries it first and the upstream URL only
 # if it lacks a file, so an upstream that is down (dev.gentoo.org, for pax-utils, on 11 November) does not fail the
 # set. abuild checks every file against the APKBUILD's sha512sums wherever it came from.
-DISTFILES_MIRROR="https://distfiles.alpinelinux.org/distfiles/v$(cut -d. -f1,2 /etc/alpine-release)"
+DISTFILES_MIRROR="${DISTFILES_MIRROR:-https://distfiles.alpinelinux.org/distfiles/v$(cut -d. -f1,2 /etc/alpine-release)}"
 export DISTFILES_MIRROR
 # Alpine's GitLab first. It refuses some automated clients from cloud addresses (HTTP 418), so its official mirror on
 # GitHub serves instead when it does. A git commit id names its content, so the commits chosen below are the same
@@ -25,7 +32,7 @@ export DISTFILES_MIRROR
 aports=''
 for url in https://gitlab.alpinelinux.org/alpine/aports.git https://github.com/alpinelinux/aports.git; do
 	rm -rf /tmp/aports
-	if git clone -q --filter=blob:none --no-checkout -b "${branch}" "${url}" /tmp/aports; then aports="${url}"; break; fi
+	if git clone -q --filter=blob:none ${only:+"--shallow-since=120 days ago"} --no-checkout -b "${branch}" "${url}" /tmp/aports; then aports="${url}"; break; fi
 	echo "Could not clone aports from ${url}; trying the next host." >&2
 done
 [ -n "${aports}" ] || { echo 'Could not clone aports from any host.' >&2; exit 1; }

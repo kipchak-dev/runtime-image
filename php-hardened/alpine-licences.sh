@@ -1,6 +1,8 @@
 #!/bin/sh
 # The licences of the Alpine packages in this image. PACKAGES.txt lists what is installed and its licence. Each package's
-# own licence files, with their copyright notices, come from its source archive on Alpine's distfiles mirror. A package
+# own licence files, with their copyright notices, come from its source archive on Alpine's distfiles mirror. The mirror
+# can lack a newly released archive for some hours; the archive is then fetched as the package's own recipe names it,
+# and checked against the recipe's sha512, by alpine-sources.sh, which lies beside this script. A package
 # with no licence file is handled below, with the reason, and gets the standard text of the licence it names.
 # LICENCE-SOURCES.txt says which is which. An unknown package, or a package with no text, fails the build.
 set -eu
@@ -12,6 +14,7 @@ apk list --installed 2> /dev/null | sort > "${target}/PACKAGES.txt"
 [ -s "${target}/PACKAGES.txt" ] || { echo 'No Alpine packages are listed.' >&2; exit 1; }
 record="${target}/LICENCE-SOURCES.txt"
 : > "${record}"
+sources_script="$(cd "$(dirname "$0")" && pwd)/alpine-sources.sh"
 
 apk add --no-cache --quiet --virtual .licence-texts spdx-licenses-text tar xz bzip2
 missing=0
@@ -28,9 +31,25 @@ standard_texts() {
 	done
 }
 
-# Each line reads "musl-1.2.6-r3 aarch64 {musl} (MIT) [installed]". One line per source package: origin, version, licence.
-sed -E 's/^(.*)-([^-]+)-r[0-9]+ [^ ]+ \{(.*)\} \((.*)\) \[installed\]$/\3|\2|\4/' "${target}/PACKAGES.txt" | sort -t'|' -k1,1 -u > "${work}/origins"
-while IFS='|' read -r origin version licence; do
+# One archive, from the package's own recipe: aports at the installed version, then abuild, which checks its sha512.
+# Its input is closed, so that nothing in it reads the list of packages the loop below is reading.
+from_recipe() { # from_recipe ORIGIN VERSION-RELEASE ARCHIVE
+	fetched="$(mktemp -d)"
+	printf '%s %s\n' "$1" "$2" > "${fetched}/only"
+	if DISTFILES_MIRROR="${mirror}" sh "${sources_script}" "${fetched}/set" "${fetched}/only" < /dev/null >&2 \
+		&& [ -s "${fetched}/set/distfiles/$3" ]; then
+		cp "${fetched}/set/distfiles/$3" "${work}/$3"
+		rm -rf "${fetched}"
+		return 0
+	fi
+	rm -rf "${fetched}"
+	return 1
+}
+
+# Each line reads "musl-1.2.6-r3 aarch64 {musl} (MIT) [installed]". One line per source package: origin, version, licence,
+# release.
+sed -E 's/^(.*)-([^-]+)-(r[0-9]+) [^ ]+ \{(.*)\} \((.*)\) \[installed\]$/\4|\2|\5|\3/' "${target}/PACKAGES.txt" | sort -t'|' -k1,1 -u > "${work}/origins"
+while IFS='|' read -r origin version licence release; do
 	case "${origin}" in
 		alpine-base | alpine-baselayout | alpine-keys)
 			# These are Alpine's own files, kept in aports, which has no source archive and no licence file for them.
@@ -52,9 +71,13 @@ while IFS='|' read -r origin version licence; do
 			;;
 	esac
 	if ! wget -q -O "${work}/${archive}" "${mirror}/${archive}"; then
-		echo "Could not download ${mirror}/${archive}" >&2
-		missing=1
-		continue
+		echo "The mirror does not give ${mirror}/${archive}; fetching ${origin} ${version}-${release} as its recipe names it." >&2
+		rm -f "${work:?}/${archive}"
+		if ! from_recipe "${origin}" "${version}-${release}" "${archive}"; then
+			echo "Could not download ${mirror}/${archive}, from the mirror or as the recipe names it" >&2
+			missing=1
+			continue
+		fi
 	fi
 	mkdir -p "${work}/${origin}" "${target}/${origin}"
 	tar -xf "${work}/${archive}" -C "${work}/${origin}" --strip-components=1

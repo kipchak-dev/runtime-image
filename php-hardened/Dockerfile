@@ -231,9 +231,9 @@ COPY --from=runtime-source /etc/frankenphp/ /etc/frankenphp/
 COPY --from=runtime-source /var/www/ /var/www/
 COPY --from=runtime-source /usr/share/kipchak-runtime/ /usr/share/kipchak-runtime/
 COPY etc/alpine/alpine.ini /etc/frankenphp/php.d/00-alpine.ini
-COPY alpine-licences.sh /tmp/alpine-licences.sh
+COPY alpine-licences.sh alpine-sources.sh /tmp/
 # The licences of Alpine's own packages: what is installed, and the text of each licence it names.
-RUN sh /tmp/alpine-licences.sh /usr/share/kipchak-runtime/THIRD-PARTY-LICENCES/alpine && rm /tmp/alpine-licences.sh
+RUN sh /tmp/alpine-licences.sh /usr/share/kipchak-runtime/THIRD-PARTY-LICENCES/alpine && rm /tmp/alpine-licences.sh /tmp/alpine-sources.sh
 
 LABEL org.opencontainers.image.title="Kipchak Runtime (Alpine)" \
 	org.opencontainers.image.description="Hardened FrankenPHP ${FRANKENPHP_VERSION} with PHP ${PHP_VERSION} for Kipchak APIs, on Alpine" \

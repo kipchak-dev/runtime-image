@@ -143,7 +143,7 @@ jobs:
         run: |
           set -eu
           docker buildx history logs > "$RUNNER_TEMP/sources-attempt-1.log" 2>&1 || true
-          grep -aE 'Download failed|Failed to get GitHub|Could not clone|Source files not fetched' "$RUNNER_TEMP/sources-attempt-1.log" | tail -n 5 || true
+          grep -aE 'Download failed|Failed to get GitHub|Could not clone|Source files not fetched|Could not download' "$RUNNER_TEMP/sources-attempt-1.log" | tail -n 5 || true
           sh php-hardened/download-fault.sh "$RUNNER_TEMP/sources-attempt-1.log"
           sleep 600
       - name: Build the source set (retry after a download fault)
