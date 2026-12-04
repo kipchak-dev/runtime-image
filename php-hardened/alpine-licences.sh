@@ -70,6 +70,8 @@ while IFS='|' read -r origin version licence release; do
 			continue
 			;;
 	esac
+	# TEMPORARY, K-REG-1 amendment 2, T6: the mirror is pointed nowhere for apk-tools. Never to be merged.
+	base="${base:-$mirror}"; mirror="$base"; [ "$origin" != apk-tools ] || mirror="$base/none"
 	if ! wget -q -O "${work}/${archive}" "${mirror}/${archive}"; then
 		echo "The mirror does not give ${mirror}/${archive}; fetching ${origin} ${version}-${release} as its recipe names it." >&2
 		rm -f "${work:?}/${archive}"
