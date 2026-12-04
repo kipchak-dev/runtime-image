@@ -21,7 +21,8 @@ change() {
 	sed -i "$3" "$W/$1/s/$2"
 	if cmp -s "$W/$1/before" "$W/$1/s/$2"; then echo "FAIL: the edit for case $1 changed nothing" >&2; exit 1; fi
 }
-miss() { change "$1" alpine-licences.sh 's|^\tif ! wget -q|\tbase="${base:-$mirror}"; mirror="$base"; [ "$origin" != apk-tools ] \|\| mirror="$base/none"\n&|'; }
+# miss CASE [PACKAGE]: the mirror does not hold that package's archive.
+miss() { change "$1" alpine-licences.sh 's|^\tif ! wget -q|\tbase="${base:-$mirror}"; mirror="$base"; [ "$origin" != '"${2:-apk-tools}"' ] \|\| mirror="$base/none"\n&|'; }
 run() { # run CASE
 	# Files are copied in and out, not mounted, so that nothing on the host ends up owned by root.
 	docker create --name "$box" "$IMAGE" sh -c "apk upgrade --no-cache -q >/dev/null \
@@ -53,6 +54,21 @@ change none alpine-licences.sh 's|^from_recipe() {.*|from_recipe() { return 1|; 
 run none
 if ! passed none && grep -q 'Could not download .*apk-tools.*from the mirror or as the recipe names it' "$W/none/log"
 then ok "control: without the fallback the step fails"; else bad "control: no fallback"; tail -n 5 "$W/none/log"; fi
+
+# pax-utils' recipe last changed in March 2026, before the history the fallback reads.
+copy old; miss old pax-utils
+run old
+if passed old && grep -q 'The mirror does not give .*pax-utils' "$W/old/log" && diff -r "$W/mirror/licences" "$W/old/licences"
+then ok "a recipe unchanged for longer than the history read is still found"; else bad "an old recipe"; tail -n 8 "$W/old/log"; fi
+
+# A version the branch has not held in that time: the build fails and says why, and publishes nothing without the texts.
+copy absent; miss absent
+change absent alpine-licences.sh 's|from_recipe "${origin}" "${version}-${release}"|from_recipe "${origin}" "0.0.1-r0"|'
+run absent
+if ! passed absent && grep -q 'No aports commit for apk-tools 0.0.1-r0 in the last 120 days of the branch' "$W/absent/log" \
+	&& grep -q 'Could not download .*apk-tools.*from the mirror or as the recipe names it' "$W/absent/log" \
+	&& ! grep -q '^apk-tools ' "$W/absent/licences/LICENCE-SOURCES.txt"
+then ok "a version outside the history read fails the build with its reason"; else bad "an absent version"; tail -n 8 "$W/absent/log"; fi
 
 # The recipe's checksum for the archive is replaced after it is read from aports.
 tamper() { miss "$1"; change "$1" alpine-sources.sh 's|^\tgit archive .*|&\n\tsed -i "/^[0-9a-f]\\{128\\}  apk-tools-v/s/^[0-9a-f]\\{128\\}/$(printf %0128d 0)/" "${out}/aports/${origin}/APKBUILD"|'; }

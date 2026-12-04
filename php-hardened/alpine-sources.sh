@@ -4,7 +4,9 @@
 # Runs in the alpine image, as root. Fails if any installed version has no matching aports commit, or a source file
 # cannot be fetched. Given a second argument, a file of "origin version" lines, it fetches those only (alpine-licences.sh
 # does, for an archive the mirror does not hold). It then reads recent history only: the installed version is the one the
-# branch holds now, or held within that time, and the whole history takes many minutes to fetch. DIR is an absolute path.
+# branch holds now, or held within that time, and the whole history takes many minutes to fetch. A recipe unchanged for
+# longer is found too, in the oldest commit read. A version the branch did not hold in that time fails, saying so. DIR is
+# an absolute path.
 set -eu
 out="${1:?usage: alpine-sources.sh DIR [ORIGINS]}"
 only="${2:-}"
@@ -56,7 +58,7 @@ while read -r origin version; do
 		rel="$(printf '%s\n' "${apkbuild}" | sed -n 's/^pkgrel=//p' | head -1)"
 		if [ "${ver}-r${rel}" = "${version}" ]; then commit="${c}"; break; fi
 	done
-	[ -n "${commit}" ] || { echo "No aports commit for ${origin} ${version}" >&2; failed=$((failed + 1)); continue; }
+	[ -n "${commit}" ] || { echo "No aports commit for ${origin} ${version}${only:+ in the last 120 days of the branch}" >&2; failed=$((failed + 1)); continue; }
 	echo "${origin} ${version} ${commit}" >> "${out}/COMMITS.txt"
 	mkdir -p "${out}/aports/${origin}"
 	git archive "${commit}" "${dir}" | tar -x --strip-components=2 -C "${out}/aports/${origin}"
