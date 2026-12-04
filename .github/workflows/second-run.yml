@@ -1,0 +1,36 @@
+# Runs the weekly build once more, the next day, when it failed only because a download failed: Alpine's source mirror,
+# for one, may not yet hold a package released hours before (K-REG-1, amendment 3). .github/second-run/decide.sh holds
+# the conditions. A second run is never repeated.
+#
+# actions: write is held only to start build.yml. This workflow never runs on a pull request.
+name: second-run
+
+on:
+  schedule:
+    # Tuesday, a day after build.yml's schedule.
+    - cron: "17 3 * * 2"
+  # A hand-start only prints the decision; it starts nothing.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: second-run
+  cancel-in-progress: false
+
+jobs:
+  second-run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start the weekly build once more, if it failed on downloads alone
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          START: ${{ github.event_name == 'schedule' }}
+        run: sh .github/second-run/decide.sh

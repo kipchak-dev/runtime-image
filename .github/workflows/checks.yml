@@ -32,7 +32,7 @@ jobs:
       - name: The source set is retried only after a download fault (K-REG-1)
         run: sh php-hardened/tests/download-fault-test.sh
       - name: The scripts pass shellcheck
-        run: shellcheck -S warning php-hardened/*.sh php-hardened/tests/*.sh .github/lint/*.sh
+        run: shellcheck -S warning php-hardened/*.sh php-hardened/tests/*.sh .github/lint/*.sh .github/second-run/*.sh
 
   workflows:
     runs-on: ubuntu-24.04
@@ -47,6 +47,8 @@ jobs:
         run: sh .github/lint/pinned-actions-test.sh && sh .github/lint/pinned-actions.sh .github
       - name: A retry that fails on a download is marked, and nothing else is (K-REG-1)
         run: sh .github/lint/retry-mark-test.sh
+      - name: The second run starts only after a download fault, and holds no other permission (K-REG-1)
+        run: sh .github/lint/second-run-test.sh && sh .github/second-run/decide-test.sh
       - name: actionlint 1.7.12, checked against its published digest
         run: |
           set -eu

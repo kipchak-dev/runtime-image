@@ -11,7 +11,8 @@
 # in runtime-builds are unsigned, transient and unsupported.
 #
 # Only a push to master, the weekly schedule and a manual run can build and publish: pull requests run
-# .github/workflows/checks.yml, which has no write permission.
+# .github/workflows/checks.yml, which has no write permission. A manual run is also how .github/workflows/second-run.yml
+# starts a weekly build once more, when it failed only because a download failed.
 name: build
 run-name: ${{ inputs.second_run_of && format('build (second run of {0})', inputs.second_run_of) || '' }}
 
