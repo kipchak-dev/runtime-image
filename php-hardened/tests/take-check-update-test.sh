@@ -1,0 +1,87 @@
+#!/bin/sh
+# K-REG-6: take-check-update.sh keeps spc's answer when it is the answer. Each case states what must happen; each guard
+# is then removed in turn (a negative control) and the case that depends on it must fail. The old test of
+# after-compile.sh (discard the answer unless spc exits 0 and jq accepts the whole file) is included as a control that
+# fails cases T2 and T3, so that the cases prove the change. No network, no spc.
+#
+#   sh php-hardened/tests/take-check-update-test.sh
+set -u
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+fail=0
+command -v jq > /dev/null || { echo "FAIL: jq is required"; exit 1; }
+command -v php > /dev/null || { echo "FAIL: php is required"; exit 1; }
+
+printf '{"alpha":{"source":{"filename":"alpha-1.tar.gz"}},"beta":{"source":{"filename":"beta-2.tar.gz"}},"gamma":{"binary":{}}}' > "$W/lock.json"
+GOOD='{
+    "alpha": {"need-update": false, "unsupported": false, "old": "1", "new": "1"},
+    "beta": {"need-update": true, "unsupported": false, "old": "2", "new": "3"}
+}'
+PARTIAL='{
+    "alpha": {"need-update": false, "unsupported": false, "old": "1", "new": "1"}
+}'
+NONEW='{
+    "alpha": {"need-update": false, "unsupported": false, "old": "1", "new": "1"},
+    "beta": {"need-update": true, "unsupported": false, "old": "2"}
+}'
+
+take() { # take SCRIPT RAWTEXT STATUS: runs it; the result in $W/out.json, the log in $W/log
+	printf '%s' "$2" > "$W/raw"; printf 'spc stderr line\n' > "$W/err"
+	GITHUB_TOKEN=tok-SECRET-123 sh "$1" "$W/raw" "$3" "$W/lock.json" "$W/out.json" "$W/err" > "$W/log" 2>&1
+}
+kept() { jq -e '.alpha.old == "1" and .beta.new == "3"' "$W/out.json" > /dev/null 2>&1; }
+empty() { [ "$(jq -c . "$W/out.json" 2> /dev/null)" = "{}" ]; }
+ok() { echo "ok: $1"; }
+bad() { echo "FAIL: $1"; fail=1; }
+
+cases() { # cases SCRIPT
+	S="$1"
+	take "$S" "$GOOD" 0;                                 kept && ok "T1 a clean answer is kept"                          || bad "T1 a clean answer is kept"
+	take "$S" "$GOOD" 1;                                 kept && ok "T2 a complete answer with exit status 1 is kept"    || bad "T2 a complete answer with exit status 1 is kept"
+	take "$S" "$(printf 'Checking...\nnotice: x\n%s' "$GOOD")" 0; kept && ok "T3 text before the JSON is ignored" || bad "T3 text before the JSON is ignored"
+	take "$S" "$(printf 'notice\n%s' "$GOOD")" 1;        kept && ok "T9 text before the JSON and exit status 1 together" || bad "T9 text before the JSON and exit status 1 together"
+	take "$S" "nothing here" 3
+	if empty && grep -q 'exit status 3' "$W/log" && grep -q 'nothing here' "$W/log"; then ok "T4 no JSON gives {} and the log names the exit status and the first lines"; else bad "T4 no JSON gives {} and the log names the exit status and the first lines"; fi
+	take "$S" '{}' 0;                                    empty && ok "T5 an empty object gives {}"                       || bad "T5 an empty object gives {}"
+	take "$S" "$PARTIAL" 0;                              empty && ok "T8 a partial object (a library missing) gives {}"  || bad "T8 a partial object (a library missing) gives {}"
+	take "$S" "$NONEW" 0;                                empty && ok "T8b a library without \"new\" gives {}"            || bad "T8b a library without \"new\" gives {}"
+	take "$S" "token tok-SECRET-123 in output" 1
+	if ! grep -q 'tok-SECRET-123' "$W/log" && grep -q '\*\*\*' "$W/log"; then ok "T6 the token is masked in the log"; else bad "T6 the token is masked in the log"; fi
+}
+
+cases "$HERE/take-check-update.sh"
+
+# T7: the report made from a kept answer holds real statuses, not "lookup failed"; control: from {} it is all "lookup failed".
+mkdir -p "$W/dl" "$W/pkg"
+report_statuses() { # report_statuses UPDATES_JSON_FILE: the statuses of the report, one per line
+	php -n "$HERE/check-sources.php" report "$W/lock.json" "$1" "$W/dl" "$W/rep.json" "$W/pkg" "" > /dev/null 2>&1
+	jq -r '.entries[].status' "$W/rep.json" 2> /dev/null | sort -u | paste -sd, -
+}
+take "$HERE/take-check-update.sh" "$GOOD" 1
+s="$(report_statuses "$W/out.json")"
+[ "$s" = "behind,current" ] && ok "T7 a report made from the kept answer reads current and behind" || bad "T7 report statuses '$s', expected behind,current"
+echo '{}' > "$W/none.json"; s="$(report_statuses "$W/none.json")"
+[ "$s" = "lookup failed" ] && ok "T7 control: from {} the report reads lookup failed" || bad "T7 control: from {} the report reads '$s'"
+# T10: an offline rebuild is "not compared", with its reason, and never "lookup failed".
+echo '{"__offline": true}' > "$W/off.json"; s="$(report_statuses "$W/off.json")"
+r="$(jq -r '.entries[].reason' "$W/rep.json" 2> /dev/null | sort -u)"
+{ [ "$s" = "no comparable version" ] && [ "$r" = "not compared: rebuilt offline from a source set" ]; } && ok "T10 an offline rebuild reads not compared, with its reason" || bad "T10 offline statuses '$s', reason '$r'"
+
+# Negative controls: each guard removed in turn; the case that depends on it must then fail.
+control() { # control NAME SED_EXPRESSION EXPECTED_FAILURE_TEXT
+	sed "$2" "$HERE/take-check-update.sh" > "$W/mutant.sh"
+	if cmp -s "$HERE/take-check-update.sh" "$W/mutant.sh"; then bad "control $1 changed nothing"; return; fi
+	out="$(cases "$W/mutant.sh" 2>&1 || true)"
+	if printf '%s' "$out" | grep -q -- "FAIL: $3"; then ok "control $1: the test catches it"; else bad "control $1: the test did not notice"; fi
+}
+control status_decides 's/^if \[ -n "\$wanted" \]/if [ "$STATUS" = 0 ] \&\& [ -n "$wanted" ]/' 'T2 '
+control whole_file 's#sed -n ./^{/,\$p. "\$RAW"#cat "$RAW"#' 'T3 '
+control any_object 's/(\. as \$u | \$wanted | all(\. as \$k | (\$u\[\$k\] | type) == "object" and (\$u\[\$k\] | has("old") and has("new"))))/true/' 'T8 '
+control no_mask 's#| mask#| cat#' 'T6 '
+
+# Control for the whole change: the old test of after-compile.sh (kept only when spc exits 0 and jq accepts the file).
+old() { printf '%s' "$1" > "$W/raw"; [ "$2" = 0 ] && jq -e . "$W/raw" > /dev/null 2>&1; }
+old "$GOOD" 1 && bad "control old test: should discard exit status 1" || ok "control old test discards a complete answer with exit status 1 (T2 is what changed)"
+old "$(printf 'notice\n%s' "$GOOD")" 0 && bad "control old test: should discard text before the JSON" || ok "control old test discards text before the JSON (T3 is what changed)"
+
+if [ "$fail" -eq 0 ]; then echo "take-check-update: every case and control behaves as stated"; else exit 1; fi

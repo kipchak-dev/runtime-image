@@ -31,6 +31,8 @@ jobs:
         run: sh php-hardened/tests/downloads-cache-test.sh
       - name: The source set is retried only after a download fault (K-REG-1)
         run: sh php-hardened/tests/download-fault-test.sh
+      - name: The answer of spc check-update is kept when it is the answer (K-REG-6)
+        run: sh php-hardened/tests/take-check-update-test.sh
       - name: The scripts pass shellcheck
         run: shellcheck -S warning php-hardened/*.sh php-hardened/tests/*.sh .github/lint/*.sh .github/second-run/*.sh
 

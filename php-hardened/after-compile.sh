@@ -64,15 +64,18 @@ fi
 # Anything still behind upstream straight after a fresh download is pinned, so the weekly refresh will not move it.
 echo "--- Compared with upstream"
 artifacts="$(jq -r 'to_entries[] | select(.value.source != null) | .key' /out/sources.lock.json | paste -sd, -)"
-# A failed check-update reads as failed lookups in the report, which the guard alerts on. The log says why, without the token.
+# The answer of spc check-update is kept whenever it is the answer: take-check-update.sh accepts the JSON object that
+# names every library with a source, each with old and new, whatever spc's exit status and whatever else it printed, and
+# otherwise writes {} (every lookup then reads as failed, which the guard alerts on) and says why in this log, without
+# the token. A rebuild from a source set has no network and no upstream to ask: it says so, and the report reads "not
+# compared" and not "lookup failed".
 if from_set; then
-	echo 'Rebuilt from a source set, so there is no upstream to compare with: the lookups read as failed.'
-	echo '{}' > /tmp/check-update.json
-elif ! ./bin/spc check-update "${artifacts}" --json --no-motd 2> /tmp/check-update.err > /tmp/check-update.json \
-	|| ! jq -e . /tmp/check-update.json > /dev/null 2>&1; then
-	echo 'check-update failed, so its lookups will read as failed:'
-	cat /tmp/check-update.err /tmp/check-update.json | sed -e "s#${GITHUB_TOKEN:-\$^}#***#g" | tail -n 20 | cut -c1-300
-	echo '{}' > /tmp/check-update.json
+	echo 'Rebuilt from a source set, so there is no upstream to compare with: the report reads "not compared".'
+	echo '{"__offline": true}' > /tmp/check-update.json
+else
+	spc_status=0
+	./bin/spc check-update "${artifacts}" --json --no-motd 2> /tmp/check-update.err > /tmp/check-update.raw || spc_status=$?
+	sh /usr/local/bin/take-check-update.sh /tmp/check-update.raw "${spc_status}" /out/sources.lock.json /tmp/check-update.json /tmp/check-update.err
 fi
 php -n /usr/local/bin/check-sources.php report /out/sources.lock.json /tmp/check-update.json downloads /out/sources-report.json config/pkg /tmp/go-modules.txt
 

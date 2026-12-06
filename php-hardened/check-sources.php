@@ -52,15 +52,22 @@ function classify(array $lock, array $updates, array $ages): array
             continue;
         }
         $update = $updates[$name] ?? null;
+        // A rebuild from a source set has no network and no upstream to ask (after-compile.sh): it is not compared, and
+        // the report says so instead of "lookup failed".
+        $offline = ($updates['__offline'] ?? false) === true;
         $entry = ['name' => $name, 'file' => $artifact['source']['filename'] ?? $artifact['source']['dirname'] ?? null, 'ours' => $update['old'] ?? null, 'newest' => $update['new'] ?? null, 'age_months' => $ages[$name] ?? null];
         $entry['prerelease'] = isPrerelease($entry['ours'] ?? $entry['file']);
         $entry['status'] = match (true) {
+            $offline => NOT_COMPARABLE,
             !is_array($update) => LOOKUP_FAILED,
             (bool) ($update['unsupported'] ?? false) => NOT_COMPARABLE,
             ($update['new'] ?? null) === null || ($update['new'] ?? '') === '' => LOOKUP_FAILED,
             (bool) ($update['need-update'] ?? false) => BEHIND,
             default => CURRENT,
         };
+        if ($offline) {
+            $entry['reason'] = 'not compared: rebuilt offline from a source set';
+        }
         $entries[] = $entry;
     }
 
