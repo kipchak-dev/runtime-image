@@ -25,9 +25,16 @@ NONEW='{
     "beta": {"need-update": true, "unsupported": false, "old": "2"}
 }'
 
+# Every command of the script that could carry the token on its command line is wrapped, and its arguments are recorded.
+mkdir -p "$W/bin"
+for c in awk sed cut head tail grep jq mv rm cat; do
+	real="$(command -v "$c")"
+	printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/argv"\nexec "%s" "$@"\n' "$W" "$real" > "$W/bin/$c"
+	chmod +x "$W/bin/$c"
+done
 take() { # take SCRIPT RAWTEXT STATUS: runs it; the result in $W/out.json, the log in $W/log
 	printf '%s' "$2" > "$W/raw"; printf 'spc stderr line\n' > "$W/err"
-	GITHUB_TOKEN=tok-SECRET-123 sh "$1" "$W/raw" "$3" "$W/lock.json" "$W/out.json" "$W/err" > "$W/log" 2>&1
+	PATH="$W/bin:$PATH" GITHUB_TOKEN=tok-SECRET-123 sh "$1" "$W/raw" "$3" "$W/lock.json" "$W/out.json" "$W/err" > "$W/log" 2>&1
 }
 kept() { jq -e '.alpha.old == "1" and .beta.new == "3"' "$W/out.json" > /dev/null 2>&1; }
 empty() { [ "$(jq -c . "$W/out.json" 2> /dev/null)" = "{}" ]; }
@@ -47,6 +54,8 @@ cases() { # cases SCRIPT
 	take "$S" "$NONEW" 0;                                empty && ok "T8b a library without \"new\" gives {}"            || bad "T8b a library without \"new\" gives {}"
 	take "$S" "token tok-SECRET-123 in output" 1
 	if ! grep -q 'tok-SECRET-123' "$W/log" && grep -q '\*\*\*' "$W/log"; then ok "T6 the token is masked in the log"; else bad "T6 the token is masked in the log"; fi
+	: > "$W/argv"; take "$S" "token tok-SECRET-123 in output" 1
+	if [ -s "$W/argv" ] && ! grep -q 'tok-SECRET-123' "$W/argv"; then ok "T6b the token is on no command line"; else bad "T6b the token is on no command line"; fi
 }
 
 cases "$HERE/take-check-update.sh"
@@ -78,6 +87,7 @@ control status_decides 's/^if \[ -n "\$wanted" \]/if [ "$STATUS" = 0 ] \&\& [ -n
 control whole_file 's#sed -n ./^{/,\$p. "\$RAW"#cat "$RAW"#' 'T3 '
 control any_object 's/(\. as \$u | \$wanted | all(\. as \$k | (\$u\[\$k\] | type) == "object" and (\$u\[\$k\] | has("old") and has("new"))))/true/' 'T8 '
 control no_mask 's#| mask#| cat#' 'T6 '
+control sed_mask 's#awk .BEGIN { t = ENVIRON\["GITHUB_TOKEN"\] }#sed -e "s\#${GITHUB_TOKEN:-x}\#***\#g" | awk '"'"'BEGIN { t = "" }#' 'T6b '
 
 # Control for the whole change: the old test of after-compile.sh (kept only when spc exits 0 and jq accepts the file).
 old() { printf '%s' "$1" > "$W/raw"; [ "$2" = 0 ] && jq -e . "$W/raw" > /dev/null 2>&1; }

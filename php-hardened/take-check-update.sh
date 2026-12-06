@@ -14,12 +14,17 @@
 # The answer is the JSON object that starts at the first line beginning with "{" in RAW, and that names every library
 # of LOCK that has a source, each as an object with "old" and "new". Anything less (no object, a partial object, an
 # empty one) is a failed lookup: OUT is {} and the log says why. The first lines of what spc printed are shown only when
-# something is wrong, with the token (GITHUB_TOKEN) masked. Exit status 0 always: a failed lookup is not a failed build,
+# something is wrong, with the token (GITHUB_TOKEN) masked without the token ever being on a command line. Exit status 0 always: a failed lookup is not a failed build,
 # it is a report that says so, which the guard (library-watch) alerts on.
 set -u
 RAW="${1:?RAW}"; STATUS="${2:?SPC_STATUS}"; LOCK="${3:?LOCK}"; OUT="${4:?OUT}"; ERRFILE="${5:-/dev/null}"
 
-mask() { sed -e "s#${GITHUB_TOKEN:-\$^}#***#g" | cut -c1-300; }
+# The token is read from the environment by awk and never put on a command line (a process list shows arguments).
+mask() {
+	awk 'BEGIN { t = ENVIRON["GITHUB_TOKEN"] }
+		{ line = $0; while (t != "" && (i = index(line, t)) > 0) { line = substr(line, 1, i - 1) "***" substr(line, i + length(t)) }
+		  print substr(line, 1, 300) }'
+}
 note() { echo "take-check-update: $1"; }
 
 lines_before="$(grep -n '^{' "$RAW" 2>/dev/null | head -n 1 | cut -d: -f1)"
