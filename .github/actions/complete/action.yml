@@ -1,0 +1,31 @@
+# Gives one PHP line its completion tag once all four of its builds exist and are this run's own (K-REG-5). The script,
+# .github/complete/complete.sh, holds the rule and its tests; this action fetches the run's index records and logs in.
+name: complete
+description: Push the completion tag of one PHP line
+inputs:
+  line:
+    description: The PHP release line, for example 8.5
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: index-${{ inputs.line }}-*
+        merge-multiple: true
+        path: ${{ runner.temp }}/index-digests
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    - name: Check the four builds and push the completion tag
+      shell: bash
+      env:
+        LINE: ${{ inputs.line }}
+        SHA: ${{ github.sha }}
+        RUN_ID: ${{ github.run_id }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        INDEX_DIR: ${{ runner.temp }}/index-digests
+      run: sh .github/complete/complete.sh

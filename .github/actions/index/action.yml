@@ -72,3 +72,20 @@ runs:
         got="sha256:$(skopeo inspect --raw "docker://$REPOSITORY:$TAG" | sha256sum | awk '{print $1}')"
         [ "$got" = "$DIGEST" ] || { echo "$REPOSITORY:$TAG is $got, not $DIGEST" >&2; exit 1; }
         echo "$REPOSITORY:$TAG is $DIGEST"
+    # K-REG-5: the record that this run pushed this index, for the completion job. It is written last, so it exists only
+    # when the index was joined, attested and tagged.
+    - name: Record this run's index digest for the completion job
+      shell: bash
+      env:
+        DIGEST: ${{ steps.index.outputs.digest }}
+        IMAGE: ${{ inputs.image }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/index-digest"
+        printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/index-digest/$IMAGE"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: index-${{ inputs.line }}-${{ inputs.image }}
+        path: ${{ runner.temp }}/index-digest/${{ inputs.image }}
+        if-no-files-found: error
+        retention-days: 1

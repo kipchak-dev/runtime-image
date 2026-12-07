@@ -51,6 +51,8 @@ jobs:
         run: sh .github/lint/retry-mark-test.sh
       - name: The second run starts only after a download fault, and holds no other permission (K-REG-1)
         run: sh .github/lint/second-run-test.sh && sh .github/second-run/decide-test.sh
+      - name: One completion tag per line, pushed only when all four builds are this run's own (K-REG-5)
+        run: sh .github/complete/complete-test.sh && sh .github/lint/complete-job-test.sh
       - name: actionlint 1.7.12, checked against its published digest
         run: |
           set -eu

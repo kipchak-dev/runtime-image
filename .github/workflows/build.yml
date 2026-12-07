@@ -397,3 +397,28 @@ jobs:
         with:
           line: ${{ matrix.php.line }}
           image: ${{ matrix.image }}
+
+  # K-REG-5: one completion tag per line, pushed once all four of its builds exist and are this run's own. Mamluk's
+  # promotion pipeline is triggered by this tag alone, so it never pairs a new build with a deleted one. A line whose
+  # build failed gets no completion tag; build-watch (K-REG-1) reports that run as before. The job does not need the
+  # attestation permission: the completion image is a trigger and carries no source.
+  complete:
+    needs: [resolve, binary-index, derived-index]
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ${{ fromJSON(needs.resolve.outputs.lines) }}
+    name: complete ${{ matrix.php.line }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/complete
+        with:
+          line: ${{ matrix.php.line }}
