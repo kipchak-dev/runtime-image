@@ -50,6 +50,15 @@ cases() {
 	expect retry "a download fault after a passing sumdb-prove summary"
 	case_log "$NOV30"
 	expect retry "a source archive missing from Alpine's mirror (run 46433200533)"
+	SUMDB="#29 131.8 \tgo.uber.org/zap/exp/zapslog: go.uber.org/zap/exp@v0.3.0: verifying module: go.uber.org/zap/exp@v0.3.0: reading https://sum.golang.org/lookup/go.uber.org/zap/exp@v0.3.0: stream error: stream ID 61; INTERNAL_ERROR; received from peer"
+	case_log "$SUMDB"
+	expect retry "the checksum database answer could not be read (run 47833552231)"
+	case_log "#29 131.8 go.uber.org/zap/exp@v0.3.0: verifying module: checksum mismatch" "SECURITY ERROR"
+	expect no "a checksum mismatch"
+	case_log "$SUMDB" "#29 140.0 SECURITY ERROR"
+	expect no "that read error beside a security error"
+	case_log "#29 131.8 go.uber.org/zap/exp@v0.3.0: verifying module: reading https://sum.golang.org/lookup/go.uber.org/zap/exp@v0.3.0: 404 Not Found"
+	expect no "a checksum database answer of 404"
 	for check in "No licence file in apk-tools-v3.0.11.tar.gz" "No licence text for Foo-1.0 (zlib)" \
 		"No copyright notice found in ca-certificates-20260413.tar.bz2" \
 		"Package foo is not known here: add where its source archive is, in alpine-licences.sh."; do
@@ -66,6 +75,13 @@ CLASSIFIER="$W/always.sh" cases > "$W/control.out"
 if [ "$fail" -ne 0 ]; then echo "ok: control: the cases that must not retry catch a classifier that retries everything"
 else echo "FAIL: control: a classifier that retries everything passed"; before=1; fi
 fail="$before"
+
+echo "--- control: a classifier without the checksum database pattern"
+sed 's/|verifying module: [^'"'"']*5\[0-9\]\[0-9\] )//' "$HERE/download-fault.sh" > "$W/no-sumdb.sh"
+if grep -q 'verifying module: .*reading' "$W/no-sumdb.sh"; then echo "FAIL: control: the sumdb pattern was not removed"; fail=1; fi
+case_log "$SUMDB"
+if CLASSIFIER="$W/no-sumdb.sh" run; then echo "FAIL: control: without the pattern the 7 December log is still retried"; fail=1
+else echo "ok: control: without the pattern the 7 December log is not retried"; fi
 
 echo "--- control: a classifier without the mirror's pattern"
 sed 's/|Could not download https:\/\/distfiles\\.alpinelinux\\.org\///' "$HERE/download-fault.sh" > "$W/no-mirror.sh"
