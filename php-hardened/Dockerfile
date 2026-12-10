@@ -138,8 +138,8 @@ RUN mkdir -p /rootfs/usr/share/kipchak-runtime/THIRD-PARTY-LICENCES/debian-ca-ce
 	&& cp /usr/share/doc/ca-certificates/copyright /rootfs/usr/share/kipchak-runtime/THIRD-PARTY-LICENCES/debian-ca-certificates/
 # What NOTICE.md says the image carries: the notice, the build recipe, and the LGPL libraries' sources as built.
 COPY NOTICE.md /rootfs/usr/share/kipchak-runtime/NOTICE.md
-COPY Dockerfile build.sh build-frankenphp.sh after-compile.sh take-check-update.sh alpine-licences.sh check-sources.php check-download-urls.sh github-rate-limit.php sumdb-prove.sh debian-sources.sh \
-	alpine-sources.sh fetch-sources.sh README.md NOTICE.md /rootfs/usr/share/kipchak-runtime/source/recipe/
+COPY Dockerfile build.sh build-frankenphp.sh after-compile.sh take-check-update.sh alpine-fetch.sh alpine-licences.sh alpine-verify.sh check-sources.php check-download-urls.sh github-rate-limit.php sumdb-prove.sh debian-sources.sh \
+	fetch-sources.sh README.md NOTICE.md /rootfs/usr/share/kipchak-runtime/source/recipe/
 COPY tests/ /rootfs/usr/share/kipchak-runtime/source/recipe/tests/
 COPY etc/ /rootfs/usr/share/kipchak-runtime/source/recipe/etc/
 COPY var/ /rootfs/usr/share/kipchak-runtime/source/recipe/var/
@@ -215,25 +215,40 @@ WORKDIR /var/www
 # The runtime's binary and settings on Alpine, for APIs that need to add programs such as git. The binary is static
 # and uses nothing from Alpine; Alpine provides a shell and a package manager. The functions that start programs
 # are enabled, because here there are programs to start.
-FROM ${ALPINE_IMAGE} AS alpine
+FROM ${ALPINE_IMAGE} AS alpine-base
+
+RUN apk upgrade --no-cache \
+	&& addgroup -g 65532 nonroot \
+	&& adduser -u 65532 -G nonroot -D -H -h /home/nonroot -s /sbin/nologin nonroot
+
+# The one fetch of Alpine's sources (K-REG-4): aports at the installed versions and every source file, each checked against
+# the sha512 of its APKBUILD. The licence texts below and the source set at the end of this file both read this output;
+# nothing else fetches an Alpine source.
+FROM alpine-base AS alpine-fetch
+COPY alpine-fetch.sh alpine-verify.sh /tmp/
+RUN sh /tmp/alpine-fetch.sh /fetched
+
+# The licences of Alpine's own packages: what is installed, and the text of each licence it names. The tools are installed in
+# a step of their own, so that the step that reads the sources has no network.
+FROM alpine-base AS alpine-licences
+RUN apk add --no-cache --quiet spdx-licenses-text tar xz bzip2
+COPY alpine-verify.sh alpine-licences.sh /tmp/
+COPY --from=alpine-fetch /fetched/ /fetched/
+RUN --network=none sh /tmp/alpine-licences.sh /licences /fetched
+
+FROM alpine-base AS alpine
 
 ARG PHP_VERSION
 ARG FRANKENPHP_VERSION
 ARG SOURCES_SET=local
 ARG TARGETARCH
 
-RUN apk upgrade --no-cache \
-	&& addgroup -g 65532 nonroot \
-	&& adduser -u 65532 -G nonroot -D -H -h /home/nonroot -s /sbin/nologin nonroot
-
 COPY --from=runtime-source /usr/local/bin/ /usr/local/bin/
 COPY --from=runtime-source /etc/frankenphp/ /etc/frankenphp/
 COPY --from=runtime-source /var/www/ /var/www/
 COPY --from=runtime-source /usr/share/kipchak-runtime/ /usr/share/kipchak-runtime/
 COPY etc/alpine/alpine.ini /etc/frankenphp/php.d/00-alpine.ini
-COPY alpine-licences.sh /tmp/alpine-licences.sh
-# The licences of Alpine's own packages: what is installed, and the text of each licence it names.
-RUN sh /tmp/alpine-licences.sh /usr/share/kipchak-runtime/THIRD-PARTY-LICENCES/alpine && rm /tmp/alpine-licences.sh
+COPY --from=alpine-licences /licences/ /usr/share/kipchak-runtime/THIRD-PARTY-LICENCES/alpine/
 
 LABEL org.opencontainers.image.title="Kipchak Runtime (Alpine)" \
 	org.opencontainers.image.description="Hardened FrankenPHP ${FRANKENPHP_VERSION} with PHP ${PHP_VERSION} for Kipchak APIs, on Alpine" \
@@ -263,10 +278,8 @@ FROM build AS debian-sources
 COPY debian-sources.sh /tmp/debian-sources.sh
 RUN sh /tmp/debian-sources.sh /set/debian
 
-FROM alpine AS alpine-sources
-USER root
-COPY alpine-sources.sh /tmp/alpine-sources.sh
-RUN sh /tmp/alpine-sources.sh /set/alpine
+FROM scratch AS alpine-sources
+COPY --from=alpine-fetch /fetched/set/ /set/alpine/
 
 FROM ${ALPINE_IMAGE} AS sources-index
 ARG FRANKENPHP_BUILDER

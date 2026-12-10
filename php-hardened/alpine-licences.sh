@@ -1,19 +1,25 @@
 #!/bin/sh
 # The licences of the Alpine packages in this image. PACKAGES.txt lists what is installed and its licence. Each package's
-# own licence files, with their copyright notices, come from its source archive on Alpine's distfiles mirror. A package
-# with no licence file is handled below, with the reason, and gets the standard text of the licence it names.
+# own licence files, with their copyright notices, come from its source archive, which alpine-fetch.sh fetched and checked
+# against the sha512 of the package's APKBUILD; this script checks it once more (alpine-verify.sh) and fetches nothing. A
+# package with no licence file is handled below, with the reason, and gets the standard text of the licence it names.
 # LICENCE-SOURCES.txt says which is which. An unknown package, or a package with no text, fails the build.
+#
+#   alpine-licences.sh TARGET FETCHED
+#
+# FETCHED is the output of alpine-fetch.sh. The tools it needs (tar, xz, bzip2 and the standard licence texts) are installed
+# by the Dockerfile in an earlier step, so that this one runs without a network.
 set -eu
 
-target="$1"
-mirror="https://distfiles.alpinelinux.org/distfiles/v$(cut -d. -f1,2 /etc/alpine-release)"
+here="$(cd "$(dirname "$0")" && pwd)"
+target="${1:?usage: alpine-licences.sh TARGET FETCHED}"
+fetched="${2:?usage: alpine-licences.sh TARGET FETCHED}"
 mkdir -p "${target}"
-apk list --installed 2> /dev/null | sort > "${target}/PACKAGES.txt"
-[ -s "${target}/PACKAGES.txt" ] || { echo 'No Alpine packages are listed.' >&2; exit 1; }
+[ -s "${fetched}/PACKAGES.txt" ] || { echo 'No Alpine packages are listed.' >&2; exit 1; }
+cp "${fetched}/PACKAGES.txt" "${target}/PACKAGES.txt"
 record="${target}/LICENCE-SOURCES.txt"
 : > "${record}"
 
-apk add --no-cache --quiet --virtual .licence-texts spdx-licenses-text tar xz bzip2
 missing=0
 work="$(mktemp -d)"
 
@@ -51,11 +57,13 @@ while IFS='|' read -r origin version licence; do
 			continue
 			;;
 	esac
-	if ! wget -q -O "${work}/${archive}" "${mirror}/${archive}"; then
-		echo "Could not download ${mirror}/${archive}" >&2
+	# The archive the fetch step kept, which the APKBUILD's checksum must cover; a missing or changed one stops the build.
+	if ! sh "${here}/alpine-verify.sh" "${fetched}/set/aports/${origin}/APKBUILD" "${fetched}/set/distfiles" "${archive}"; then
+		echo "The archive ${archive} for ${origin} is not usable" >&2
 		missing=1
 		continue
 	fi
+	cp "${fetched}/set/distfiles/${archive}" "${work}/${archive}"
 	mkdir -p "${work}/${origin}" "${target}/${origin}"
 	tar -xf "${work}/${archive}" -C "${work}/${origin}" --strip-components=1
 	find "${work}/${origin}" -maxdepth 1 -type f \( -iname 'LICEN[CS]E*' -o -iname 'COPYING*' -o -iname 'COPYRIGHT*' -o -iname 'NOTICE*' \) \
@@ -79,6 +87,5 @@ while IFS='|' read -r origin version licence; do
 done < "${work}/origins"
 
 rm -rf "${work}"
-apk del --no-cache --quiet .licence-texts
 echo "Alpine licence texts: $(grep -c ' original$' "${record}" || true) original, $(grep -c ' standard-text ' "${record}" || true) standard"
 exit "${missing}"

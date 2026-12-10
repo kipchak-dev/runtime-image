@@ -33,6 +33,8 @@ jobs:
         run: sh php-hardened/tests/download-fault-test.sh
       - name: The answer of spc check-update is kept when it is the answer (K-REG-6)
         run: sh php-hardened/tests/take-check-update-test.sh
+      - name: One checksummed fetch of Alpine's sources for the source set and the licence texts (K-REG-4)
+        run: sh php-hardened/tests/alpine-verify-test.sh && sh php-hardened/tests/alpine-structure-test.sh
       - name: The scripts pass shellcheck
         run: shellcheck -S warning php-hardened/*.sh php-hardened/tests/*.sh .github/lint/*.sh .github/second-run/*.sh
 
