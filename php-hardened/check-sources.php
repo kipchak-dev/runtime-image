@@ -28,6 +28,7 @@ declare(strict_types=1);
 
 const ALERT_MONTHS = 6;
 const FAIL_MONTHS = 18;
+const PACKAGING_DATE = '2000-01-01';
 const STALE_DAYS = 9;
 
 const CURRENT = 'current';
@@ -284,9 +285,14 @@ function problems(?array $report, int $now): array
 }
 
 /**
- * Months since the newest file in a source archive, which is close to the date it was released.
+ * Months since a source archive was released: the newest file in it, which is close to the release date. A PECL package
+ * stamps every file 2000-01-01 (the PEAR packaging convention), which is not a release date, so its age is read from
+ * PECL's own record of the release. When that cannot be read the stamp stays, the archive reads as decades old, and a
+ * library that is behind fails the build: the gate is closed, never opened by a missing answer.
+ *
+ * @param (callable(string): (string|false))|null $fetch reads a URL; the default reads pecl.php.net
  */
-function ageInMonths(string $file, int $now): ?float
+function ageInMonths(string $file, int $now, ?callable $fetch = null): ?float
 {
     if (!is_file($file)) {
         return null;
@@ -298,8 +304,32 @@ function ageInMonths(string $file, int $now): ?float
         return null;
     }
     $newest = max(array_filter(array_map('strtotime', $dates[1]), static fn ($date): bool => $date !== false && $date <= $now));
+    if (date('Y-m-d', $newest) === PACKAGING_DATE) {
+        $newest = peclReleaseDate(basename($file), $now, $fetch) ?? $newest;
+    }
 
     return round(($now - $newest) / (30.44 * 86400), 1);
+}
+
+/**
+ * The release date PECL records for the package and version named by an archive file name, or null when it cannot be
+ * read: an unknown name, no answer, or an answer for another version.
+ *
+ * @param (callable(string): (string|false))|null $fetch
+ */
+function peclReleaseDate(string $filename, int $now, ?callable $fetch = null): ?int
+{
+    if (preg_match('/^(?:pecl_)?([a-z0-9_]+)-(\d[0-9A-Za-z.]*)\.(?:tgz|zip)$/', $filename, $name) !== 1) {
+        return null;
+    }
+    $fetch ??= static fn (string $url): string|false => @file_get_contents($url, false, stream_context_create(['http' => ['timeout' => 20]]));
+    $record = $fetch("https://pecl.php.net/rest/r/{$name[1]}/{$name[2]}.xml");
+    if (!is_string($record) || preg_match('~<v>' . preg_quote($name[2], '~') . '</v>~', $record) !== 1 || preg_match('~<da>(20\d\d-\d\d-\d\d)[ T][^<]*</da>~', $record, $released) !== 1) {
+        return null;
+    }
+    $date = strtotime($released[1] . ' 00:00:00 UTC');
+
+    return $date !== false && $date <= $now ? $date : null;
 }
 
 /**

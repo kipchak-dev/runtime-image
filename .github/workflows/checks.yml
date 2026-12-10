@@ -23,6 +23,8 @@ jobs:
         run: sh php-hardened/tests/pins-test.sh
       - name: The GitHub rate-limit wait
         run: php php-hardened/tests/github-rate-limit-test.php
+      - name: The source-age check
+        run: php php-hardened/tests/check-sources-test.php
       - name: The recorded download addresses are public (Amendment 1, P5)
         run: sh php-hardened/tests/download-urls-test.sh
       - name: Partial checksum tiles written from full tiles, for the offline set check

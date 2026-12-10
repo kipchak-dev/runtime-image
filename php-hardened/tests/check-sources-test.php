@@ -53,6 +53,41 @@ check('control: a fresh report with a current library is clean', problems($repor
 check('a release candidate is marked', isPrerelease('3.2.17RC1') && isPrerelease('igbinary-3.2.17RC1.tar.gz') && isPrerelease('2.0.0-beta.1'));
 check('control: a release is not marked', !isPrerelease('3.2.16') && !isPrerelease('v1.2.1') && !isPrerelease('libsodium-1.0.22-RELEASE') && !isPrerelease('REL_18_6') && !isPrerelease('release-79-1') && !isPrerelease('dev-master+b1342da') && !isPrerelease('dev-php7+a7a3b86') && !isPrerelease('zlib-1.4.tar.gz'));
 
+// A PECL archive stamps every file 2000-01-01, which is not a release date (protobuf 5.37.0 made 5.36.2 read as 323 months old, 10 December 2026).
+$record = static fn (string $version, string $date): string => "<r><p>protobuf</p><v>{$version}</v><da>{$date} 19:21:45</da></r>";
+$answer = static fn (string|false $body): callable => static fn (string $url): string|false => $body;
+check('PECL\'s record gives the release date of the version in use', peclReleaseDate('protobuf-5.36.2.tgz', $now, $answer($record('5.36.2', '2026-09-17'))) === (int) strtotime('2026-09-17 00:00:00 UTC'));
+check('the record is read at the address of that package and version', peclReleaseDate('pecl_zip-1.22.8.zip', $now, static fn (string $url): string|false => $url === 'https://pecl.php.net/rest/r/zip/1.22.8.xml' ? $record('1.22.8', '2026-01-02') : false) !== null);
+check('no answer is no date', peclReleaseDate('protobuf-5.36.2.tgz', $now, $answer(false)) === null);
+check('an answer for another version is no date', peclReleaseDate('protobuf-5.36.2.tgz', $now, $answer($record('5.37.0', '2026-12-09'))) === null);
+check('an answer without a date is no date', peclReleaseDate('protobuf-5.36.2.tgz', $now, $answer('<r><v>5.36.2</v></r>')) === null);
+check('a date in the future is no date', peclReleaseDate('protobuf-5.36.2.tgz', $now, $answer($record('5.36.2', '2099-01-01'))) === null);
+check('a name that is not a PECL archive name is no date', peclReleaseDate('libsodium.tar.gz', $now, $answer($record('1', '2026-01-01'))) === null);
+$archives = sys_get_temp_dir() . '/check-sources-age-' . getmypid();
+mkdir($archives);
+foreach (['protobuf-5.36.2.tgz' => '2000-01-01', 'dated-1.0.tgz' => '2024-01-01'] as $name => $stamp) {
+    mkdir("{$archives}/{$name}.d");
+    file_put_contents("{$archives}/{$name}.d/f", 'x');
+    shell_exec('tar -czf ' . escapeshellarg("{$archives}/{$name}") . ' --mtime=' . escapeshellarg("{$stamp} 00:00:00 UTC") . ' -C ' . escapeshellarg("{$archives}/{$name}.d") . ' f');
+}
+$pecl = "{$archives}/protobuf-5.36.2.tgz";
+$monthsOld = ageInMonths($pecl, $now, $answer($record('5.36.2', '2026-09-17')));
+check('protobuf 5.36.2 reads its real age, under 5 months, and is not failed', $monthsOld !== null && $monthsOld < 5.0 && !pastFailureMargin($entry(BEHIND, $monthsOld)));
+$oldMonths = ageInMonths($pecl, $now, $answer($record('5.36.2', '2024-06-01')));
+check('control: a PECL version released over 18 months ago and behind fails', $oldMonths !== null && pastFailureMargin($entry(BEHIND, $oldMonths)));
+$unreadable = ageInMonths($pecl, $now, $answer(false));
+check('control: PECL\'s record unavailable and behind fails (the gate stays closed)', $unreadable !== null && pastFailureMargin($entry(BEHIND, $unreadable)));
+$wrong = ageInMonths($pecl, $now, $answer($record('5.37.0', '2026-12-09')));
+check('control: a record for another version is not used', $wrong !== null && pastFailureMargin($entry(BEHIND, $wrong)));
+$notPecl = ageInMonths("{$archives}/dated-1.0.tgz", $now, static function (string $url): string|false {
+    throw new RuntimeException("asked for {$url}");
+});
+check('control: an archive with real dates is not looked up and is read as before', $notPecl !== null && $notPecl > 18.0);
+array_map('unlink', glob("{$archives}/*.d/f"));
+array_map('rmdir', glob("{$archives}/*.d"));
+array_map('unlink', glob("{$archives}/*"));
+rmdir($archives);
+
 // A hand-pinned Go module: an unreleased commit is never current.
 $pseudo = 'v0.30.3-0.20261105213751-6d5a251fbe01';
 $unreleased = goPinEntry('github.com/smallstep/certificates', $pseudo, 'v0.30.2', (int) strtotime('2026-11-09 00:00:00 UTC'));
