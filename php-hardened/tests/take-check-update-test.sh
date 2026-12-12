@@ -25,6 +25,12 @@ NONEW='{
     "beta": {"need-update": true, "unsupported": false, "old": "2"}
 }'
 
+NULLNEW='{
+    "alpha": {"need-update": false, "unsupported": false, "old": "1", "new": "1"},
+    "beta": {"need-update": false, "unsupported": false, "old": "2", "new": null}
+}'
+kept2() { jq -e '.alpha.old == "1" and .beta.new == null' "$W/out.json" > /dev/null 2>&1; }
+
 # Every command of the script that could carry the token on its command line is wrapped, and its arguments are recorded.
 mkdir -p "$W/bin"
 for c in awk sed cut head tail grep jq mv rm cat; do
@@ -54,6 +60,14 @@ cases() { # cases SCRIPT
 	take "$S" "$NONEW" 0;                                empty && ok "T8b a library without \"new\" gives {}"            || bad "T8b a library without \"new\" gives {}"
 	take "$S" "token tok-SECRET-123 in output" 1
 	if ! grep -q 'tok-SECRET-123' "$W/log" && grep -q '\*\*\*' "$W/log"; then ok "T6 the token is masked in the log"; else bad "T6 the token is masked in the log"; fi
+	# T11 (K-REG-8): a complete answer whose library has no result is kept, and the log names the count and shows spc's stderr.
+	take "$S" "$NULLNEW" 75
+	if kept2 && grep -q '1 of 2 libraries have no result' "$W/log" && grep -q 'spc stderr line' "$W/log"; then ok "T11 an answer with an empty result is kept, and the log names the count and spc's error"; else bad "T11 an answer with an empty result is kept, and the log names the count and spc's error"; fi
+	take "$S" "$GOOD" 0
+	if ! grep -q 'have no result' "$W/log"; then ok "T11b a complete answer says nothing about empty results"; else bad "T11b a complete answer says nothing about empty results"; fi
+	printf '%s' "$NULLNEW" > "$W/raw"; printf 'token tok-SECRET-123 refused\n' > "$W/err"
+	GITHUB_TOKEN=tok-SECRET-123 sh "$S" "$W/raw" 75 "$W/lock.json" "$W/out.json" "$W/err" > "$W/log" 2>&1
+	if grep -q 'refused' "$W/log" && ! grep -q 'tok-SECRET-123' "$W/log"; then ok "T11c spc's error is shown with the token masked"; else bad "T11c spc's error is shown with the token masked"; fi
 	: > "$W/argv"; take "$S" "token tok-SECRET-123 in output" 1
 	if [ -s "$W/argv" ] && ! grep -q 'tok-SECRET-123' "$W/argv"; then ok "T6b the token is on no command line"; else bad "T6b the token is on no command line"; fi
 }
@@ -86,6 +100,7 @@ control() { # control NAME SED_EXPRESSION EXPECTED_FAILURE_TEXT
 control status_decides 's/^if \[ -n "\$wanted" \]/if [ "$STATUS" = 0 ] \&\& [ -n "$wanted" ]/' 'T2 '
 control whole_file 's#sed -n ./^{/,\$p. "\$RAW"#cat "$RAW"#' 'T3 '
 control any_object 's/(\. as \$u | \$wanted | all(\. as \$k | (\$u\[\$k\] | type) == "object" and (\$u\[\$k\] | has("old") and has("new"))))/true/' 'T8 '
+control no_empty_note 's/^\tif \[ "\${empty_new:-0}" != 0 \]; then/\tif false; then/' 'T11 '
 control no_mask 's#| mask#| cat#' 'T6 '
 control sed_mask 's#awk .BEGIN { t = ENVIRON\["GITHUB_TOKEN"\] }#sed -e "s\#${GITHUB_TOKEN:-x}\#***\#g" | awk '"'"'BEGIN { t = "" }#' 'T6b '
 

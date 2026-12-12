@@ -44,6 +44,14 @@ if [ -n "$wanted" ] && [ "$wanted" != "[]" ] && jq -e --argjson wanted "$wanted"
 	if [ "$STATUS" != 0 ] || [ "${lines_before:-0}" != 0 ]; then
 		note "kept spc's answer (exit status $STATUS, ${lines_before:-0} line(s) before the JSON)."
 	fi
+	# K-REG-8: an answer can be complete in form and still hold no result for a library ("new" null or empty, which the
+	# report reads as "lookup failed"). Then the log names how many, and shows spc's own last lines of standard error, so
+	# that the reason is in the log and not lost. The token is masked as for any other output.
+	empty_new="$(jq -r --argjson wanted "$wanted" '[$wanted[] as $k | select(.[$k].new == null or .[$k].new == "") | $k] | length' "$OUT" 2>/dev/null || echo 0)"
+	if [ "${empty_new:-0}" != 0 ]; then
+		note "${empty_new} of $(printf '%s' "$wanted" | jq 'length') libraries have no result in spc's answer (exit status $STATUS)."
+		{ echo '--- standard error (last 5 lines)'; tail -n 5 "$ERRFILE" 2>/dev/null; } | mask
+	fi
 	exit 0
 fi
 
