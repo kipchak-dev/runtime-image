@@ -400,11 +400,12 @@ jobs:
 
   # K-REG-5: one completion tag per line, pushed once all four of its builds exist and are this run's own. Mamluk's
   # promotion pipeline is triggered by this tag alone, so it never pairs a new build with a deleted one. A line whose
-  # build failed gets no completion tag; build-watch (K-REG-1) reports that run as before. The job does not need the
+  # build failed gets no completion tag; build-watch (K-REG-1) reports that run as before. A run of any other branch
+  # (K-REG-8: a manual run to read the sources comparison) gets none either, so the pipeline is never triggered by it. The job does not need the
   # attestation permission: the completion image is a trigger and carries no source.
   complete:
     needs: [resolve, binary-index, derived-index]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
     strategy:
       fail-fast: false
       matrix:
