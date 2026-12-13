@@ -3,13 +3,16 @@
 # threw the answer away when spc's exit status was not 0 or when jq refused the whole file, and then every library in
 # the report read "lookup failed": the six-month check compared nothing. This keeps the answer whenever it IS the answer:
 #
-#   take-check-update.sh RAW SPC_STATUS LOCK OUT [ERRFILE]
+#   take-check-update.sh RAW SPC_STATUS LOCK OUT [ERRFILE [SECONDS]]
 #
 #   RAW         spc's standard output, as it was captured
 #   SPC_STATUS  spc's exit status (recorded in the log, never trusted to decide)
 #   LOCK        sources.lock.json: the libraries that have a source
 #   OUT         the file written: the answer's JSON object, or {} when no such object exists
 #   ERRFILE     spc's standard error, for the log (optional)
+#   SECONDS     how long the lookups took (optional). The log says so; over 300 seconds it also shows spc's whole standard
+#               error, up to its last 200 lines, token masked, whatever the answer (K-REG-8: a lookup step that took 1940
+#               seconds left no text that says why).
 #
 # The answer is the JSON object that starts at the first line beginning with "{" in RAW, and that names every library
 # of LOCK that has a source, each as an object with "old" and "new". Anything less (no object, a partial object, an
@@ -17,7 +20,7 @@
 # something is wrong, with the token (GITHUB_TOKEN) masked without the token ever being on a command line. Exit status 0 always: a failed lookup is not a failed build,
 # it is a report that says so, which the guard (library-watch) alerts on.
 set -u
-RAW="${1:?RAW}"; STATUS="${2:?SPC_STATUS}"; LOCK="${3:?LOCK}"; OUT="${4:?OUT}"; ERRFILE="${5:-/dev/null}"
+RAW="${1:?RAW}"; STATUS="${2:?SPC_STATUS}"; LOCK="${3:?LOCK}"; OUT="${4:?OUT}"; ERRFILE="${5:-/dev/null}"; SECONDS_TAKEN="${6:-}"
 
 # The token is read from the environment by awk and never put on a command line (a process list shows arguments).
 mask() {
@@ -26,6 +29,16 @@ mask() {
 		  print substr(line, 1, 300) }'
 }
 note() { echo "take-check-update: $1"; }
+# K-REG-8: how long the lookups took, and when that was long, everything spc wrote to its standard error (at most 200 lines).
+slow_note() {
+	case "$SECONDS_TAKEN" in ''|*[!0-9]*) return 0 ;; esac
+	note "the lookups took ${SECONDS_TAKEN} s."
+	if [ "$SECONDS_TAKEN" -gt 300 ]; then
+		note "that is more than 300 s: spc's standard error follows, the last 200 lines at most."
+		{ echo "--- standard error ($(wc -l < "$ERRFILE" 2>/dev/null || echo 0) line(s) in all)"; tail -n 200 "$ERRFILE" 2>/dev/null; } | mask
+	fi
+}
+slow_note
 
 lines_before="$(grep -n '^{' "$RAW" 2>/dev/null | head -n 1 | cut -d: -f1)"
 if [ -n "$lines_before" ]; then

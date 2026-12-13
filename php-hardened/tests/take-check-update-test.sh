@@ -68,6 +68,20 @@ cases() { # cases SCRIPT
 	printf '%s' "$NULLNEW" > "$W/raw"; printf 'token tok-SECRET-123 refused\n' > "$W/err"
 	GITHUB_TOKEN=tok-SECRET-123 sh "$S" "$W/raw" 75 "$W/lock.json" "$W/out.json" "$W/err" > "$W/log" 2>&1
 	if grep -q 'refused' "$W/log" && ! grep -q 'tok-SECRET-123' "$W/log"; then ok "T11c spc's error is shown with the token masked"; else bad "T11c spc's error is shown with the token masked"; fi
+	# T12 (K-REG-8): the log says how long the lookups took; over 300 s it shows spc's whole standard error (200 lines at most)
+	# with the token masked, whatever the answer; at 300 s or less it shows none of it.
+	slow() { # slow SCRIPT SECONDS: stderr of 250 lines, one of which holds the token; the answer is complete
+		printf '%s' "$GOOD" > "$W/raw"
+		{ i=1; while [ "$i" -le 250 ]; do echo "spc line $i"; i=$((i + 1)); done; echo 'token tok-SECRET-123 refused'; } > "$W/err"
+		: > "$W/argv"
+		PATH="$W/bin:$PATH" GITHUB_TOKEN=tok-SECRET-123 sh "$1" "$W/raw" 0 "$W/lock.json" "$W/out.json" "$W/err" "$2" > "$W/log" 2>&1
+	}
+	slow "$S" 1940
+	if grep -q 'the lookups took 1940 s' "$W/log" && grep -q 'spc line 100$' "$W/log" && grep -q 'refused' "$W/log"; then ok "T12 over 300 s the log shows spc's standard error"; else bad "T12 over 300 s the log shows spc's standard error"; fi
+	if ! grep -q 'tok-SECRET-123' "$W/log" && ! grep -q 'tok-SECRET-123' "$W/argv"; then ok "T12b the token is masked in that text and is on no command line"; else bad "T12b the token is masked in that text and is on no command line"; fi
+	if ! grep -q 'spc line 1$' "$W/log" && ! grep -q 'spc line 51$' "$W/log" && grep -q 'spc line 52$' "$W/log" && grep -q '251 line(s) in all' "$W/log"; then ok "T12c at most the last 200 lines are shown, and the log says how many there were"; else bad "T12c at most the last 200 lines are shown, and the log says how many there were"; fi
+	slow "$S" 300
+	if grep -q 'the lookups took 300 s' "$W/log" && ! grep -q 'spc line' "$W/log"; then ok "T12d at 300 s or less spc's standard error is not shown for a complete answer"; else bad "T12d at 300 s or less spc's standard error is not shown for a complete answer"; fi
 	: > "$W/argv"; take "$S" "token tok-SECRET-123 in output" 1
 	if [ -s "$W/argv" ] && ! grep -q 'tok-SECRET-123' "$W/argv"; then ok "T6b the token is on no command line"; else bad "T6b the token is on no command line"; fi
 }
@@ -102,6 +116,10 @@ control whole_file 's#sed -n ./^{/,\$p. "\$RAW"#cat "$RAW"#' 'T3 '
 control any_object 's/(\. as \$u | \$wanted | all(\. as \$k | (\$u\[\$k\] | type) == "object" and (\$u\[\$k\] | has("old") and has("new"))))/true/' 'T8 '
 control no_empty_note 's/^\tif \[ "\${empty_new:-0}" != 0 \]; then/\tif false; then/' 'T11 '
 control no_mask 's#| mask#| cat#' 'T6 '
+control slow_mask_removed 's#^\t\t{ echo "--- standard error (\$(wc#\t\t{ echo "--- standard error ($(wc#; /standard error (\$(wc/,/| mask/ s#| mask#| cat#' 'T12b '
+control no_slow_dump 's#-gt 300 \]#-gt 99999999 ]#' 'T12 '
+control no_bound 's#tail -n 200 "\$ERRFILE"#cat "$ERRFILE"#' 'T12c '
+control always_dump 's#-gt 300 \]#-ge 0 ]#' 'T12d '
 control sed_mask 's#awk .BEGIN { t = ENVIRON\["GITHUB_TOKEN"\] }#sed -e "s\#${GITHUB_TOKEN:-x}\#***\#g" | awk '"'"'BEGIN { t = "" }#' 'T6b '
 
 # Control for the whole change: the old test of after-compile.sh (kept only when spc exits 0 and jq accepts the file).

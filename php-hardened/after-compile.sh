@@ -76,9 +76,11 @@ else
 	spc_status=0
 	# GitHub's allowance as the token sees it, before and after the lookups (K-REG-8): counts and times only.
 	php -n /usr/local/bin/github-rate-note.php "before the lookups" || true
+	lookups_from="$(date +%s)"
 	./bin/spc check-update "${artifacts}" --json --no-motd 2> /tmp/check-update.err > /tmp/check-update.raw || spc_status=$?
+	lookups_seconds=$(( $(date +%s) - lookups_from ))
 	php -n /usr/local/bin/github-rate-note.php "after the lookups" || true
-	sh /usr/local/bin/take-check-update.sh /tmp/check-update.raw "${spc_status}" /out/sources.lock.json /tmp/check-update.json /tmp/check-update.err
+	sh /usr/local/bin/take-check-update.sh /tmp/check-update.raw "${spc_status}" /out/sources.lock.json /tmp/check-update.json /tmp/check-update.err "${lookups_seconds}"
 fi
 php -n /usr/local/bin/check-sources.php report /out/sources.lock.json /tmp/check-update.json downloads /out/sources-report.json config/pkg /tmp/go-modules.txt
 
