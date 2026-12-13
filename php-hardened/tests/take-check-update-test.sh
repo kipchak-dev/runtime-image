@@ -63,6 +63,7 @@ cases() { # cases SCRIPT
 	# T11 (K-REG-8): a complete answer whose library has no result is kept, and the log names the count and shows spc's stderr.
 	take "$S" "$NULLNEW" 75
 	if kept2 && grep -q '1 of 2 libraries have no result' "$W/log" && grep -q 'spc stderr line' "$W/log"; then ok "T11 an answer with an empty result is kept, and the log names the count and spc's error"; else bad "T11 an answer with an empty result is kept, and the log names the count and spc's error"; fi
+	if grep -q 'without a result: beta\.' "$W/log"; then ok "T11d the log names the library that has no result"; else bad "T11d the log names the library that has no result"; fi
 	take "$S" "$GOOD" 0
 	if ! grep -q 'have no result' "$W/log"; then ok "T11b a complete answer says nothing about empty results"; else bad "T11b a complete answer says nothing about empty results"; fi
 	printf '%s' "$NULLNEW" > "$W/raw"; printf 'token tok-SECRET-123 refused\n' > "$W/err"
@@ -116,6 +117,7 @@ control whole_file 's#sed -n ./^{/,\$p. "\$RAW"#cat "$RAW"#' 'T3 '
 control any_object 's/(\. as \$u | \$wanted | all(\. as \$k | (\$u\[\$k\] | type) == "object" and (\$u\[\$k\] | has("old") and has("new"))))/true/' 'T8 '
 control no_empty_note 's/^\tif \[ "\${empty_new:-0}" != 0 \]; then/\tif false; then/' 'T11 '
 control no_mask 's#| mask#| cat#' 'T6 '
+control no_names 's#without a result: #without a result (names removed): #; s#join(", ")#join("")#' 'T11d '
 control slow_mask_removed 's#^\t\t{ echo "--- standard error (\$(wc#\t\t{ echo "--- standard error ($(wc#; /standard error (\$(wc/,/| mask/ s#| mask#| cat#' 'T12b '
 control no_slow_dump 's#-gt 300 \]#-gt 99999999 ]#' 'T12 '
 control no_bound 's#tail -n 200 "\$ERRFILE"#cat "$ERRFILE"#' 'T12c '

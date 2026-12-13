@@ -63,6 +63,7 @@ if [ -n "$wanted" ] && [ "$wanted" != "[]" ] && jq -e --argjson wanted "$wanted"
 	empty_new="$(jq -r --argjson wanted "$wanted" '[$wanted[] as $k | select(.[$k].new == null or .[$k].new == "") | $k] | length' "$OUT" 2>/dev/null || echo 0)"
 	if [ "${empty_new:-0}" != 0 ]; then
 		note "${empty_new} of $(printf '%s' "$wanted" | jq 'length') libraries have no result in spc's answer (exit status $STATUS)."
+		note "without a result: $(jq -r --argjson wanted "$wanted" '[$wanted[] as $k | select(.[$k].new == null or .[$k].new == "") | $k] | join(", ")' "$OUT" 2>/dev/null)."
 		{ echo '--- standard error (last 5 lines)'; tail -n 5 "$ERRFILE" 2>/dev/null; } | mask
 	fi
 	exit 0
