@@ -99,16 +99,24 @@ wire_control no_call php-hardened/after-compile.sh 's#lookup-or-reuse.sh /lookup
 exp_cases() { # exp_cases SCRIPT
 	E="$1"; mkdir -p "$W/exp"
 	printf '%s' "$GOOD" > "$W/exp/check-update.json"
-	printf '#1 [lookup-answer 1/1] COPY --from=binary /tmp/check-update.json /check-update.json\n#1 CACHED\n' > "$W/hit.log"
-	printf '#1 [binary 5/5] RUN after-compile\n#1 1.0 before the lookups: GitHub allowance\n#1 9.0 after the lookups: GitHub allowance\n' > "$W/miss.log"
+	printf '#7 [binary 6/6] RUN --mount=type=secret,id=github_token \tbash /usr/local/bin/after-compile.sh\n#7 CACHED\n#9 [lookup-answer 1/1] COPY --from=binary /tmp/check-update.json /check-update.json\n#9 CACHED\n' > "$W/hit.log"
+	printf '#7 [binary 6/6] RUN bash /usr/local/bin/after-compile.sh\n#7 1.0 before the lookups: GitHub allowance\n#1 9.0 after the lookups: GitHub allowance\n' > "$W/miss.log"
 	if sh "$E" "$W/hit.log" "$W/exp" > "$W/e.out" 2>&1 && grep -q 'made no lookup' "$W/e.out" && grep -q "$(sha256sum "$W/exp/check-update.json" | cut -d' ' -f1)" "$W/e.out"; then ok "A0e a cached export passes and prints the answer's sha256"; else bad "A0e a cached export passes and prints the answer's sha256"; fi
 	if ! sh "$E" "$W/miss.log" "$W/exp" > "$W/e.out" 2>&1 && grep -q 'cache miss' "$W/e.out"; then ok "A0f an export that ran the lookups stops the job"; else bad "A0f an export that ran the lookups stops the job"; fi
+	printf '' > "$W/empty.log"
+	printf '#9 [lookup-answer 1/1] COPY --from=binary /tmp/check-update.json /check-update.json\n#9 CACHED\n stray CACHED\n CACHED\n' > "$W/nostep.log"
+	printf '#7 [binary 6/6] RUN bash /usr/local/bin/after-compile.sh\n#7 DONE 5.0s\n' > "$W/uncached.log"
+	printf '#7 [binary 6/6] RUN bash /usr/local/bin/after-compile.sh\n#7 CACHED\n#8 [binary 6/6] RUN bash /usr/local/bin/after-compile.sh\n#8 CACHED\n' > "$W/two.log"
+	if ! sh "$E" "$W/empty.log" "$W/exp" > "$W/e.out" 2>&1; then ok "A0i an empty log proves nothing and stops the job"; else bad "A0i an empty log proves nothing and stops the job"; fi
+	if ! sh "$E" "$W/nostep.log" "$W/exp" > "$W/e.out" 2>&1; then ok "A0j a log with neither a lookup line nor the lookup step stops the job"; else bad "A0j a log with neither a lookup line nor the lookup step stops the job"; fi
+	if ! sh "$E" "$W/uncached.log" "$W/exp" > "$W/e.out" 2>&1; then ok "A0k a lookup step that is not CACHED stops the job"; else bad "A0k a lookup step that is not CACHED stops the job"; fi
+	if ! sh "$E" "$W/two.log" "$W/exp" > "$W/e.out" 2>&1; then ok "A0l an ambiguous log (two such steps) stops the job"; else bad "A0l an ambiguous log (two such steps) stops the job"; fi
 	rm -f "$W/exp/check-update.json"
 	if ! sh "$E" "$W/hit.log" "$W/exp" > "$W/e.out" 2>&1; then ok "A0g a missing answer stops the job"; else bad "A0g a missing answer stops the job"; fi
 	printf 'x' > "$W/exp/check-update.json"
 	if ! sh "$E" "$W/hit.log" "$W/exp" > "$W/e.out" 2>&1; then ok "A0g2 an answer that is not a JSON object stops the job"; else bad "A0g2 an answer that is not a JSON object stops the job"; fi
 	printf '%s' "$GOOD" > "$W/exp/check-update.json"
-	if ! sh "$E" "$W/nonexistent.log" "$W/exp" > "$W/e.out" 2>&1; then ok "A0h an unreadable log proves nothing and stops the job"; else bad "A0h an unreadable log proves nothing and stops the job"; fi
+	if ! sh "$E" "$W/nonexistent.log" "$W/exp" > "$W/e.out" 2>&1 && grep -q 'not readable' "$W/e.out"; then ok "A0h an unreadable log proves nothing and stops the job"; else bad "A0h an unreadable log proves nothing and stops the job"; fi
 }
 exp_cases "$HERE/check-lookup-export.sh"
 exp_control() { # exp_control NAME SED EXPECTED
@@ -119,6 +127,8 @@ exp_control() { # exp_control NAME SED EXPECTED
 }
 exp_control no_miss_check 's#^if grep -aq .*#if false; then#' 'A0f '
 exp_control no_json_check 's#^if ! jq -e .type == "object". .*#if false; then#' 'A0g'
+exp_control no_step_required 's#^if \[ -z "\${steps}" \] .*#if false; then#' 'A0j '
+exp_control no_cached_required 's#^if ! grep -aqE .*#if false; then#' 'A0k '
 exp_control no_log_check 's#^if \[ ! -r "\${LOG}" \]; then#if false; then#' 'A0h '
 
 if [ "$fail" -eq 0 ]; then echo "lookup-or-reuse: every case and control behaves as stated"; else exit 1; fi
