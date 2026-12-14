@@ -24,6 +24,17 @@ run() { # run SCRIPT SEEDDIR: the log in $W/log, the answer in $W/out.json, the 
 	LOOKUP_WORK="$W" SPC="$W/spc" RATE_NOTE=true TAKE="sh $HERE/take-check-update.sh" GITHUB_TOKEN=tok-SECRET-123 \
 		sh "$1" "$2" "$W/out.json" "$W/lock.json" "alpha,beta" > "$W/log" 2>&1
 }
+printf '#!/bin/sh\necho "$1" >> "%s/probe-calls"\n' "$W" > "$W/probe"; chmod +x "$W/probe"
+printf '#!/bin/sh\necho "Download failed: Failed to get GitHub latest release for x/y from https://api.github.com/repos/x/y/releases/latest" >&2\nexit 75\n' > "$W/spc-fail"; chmod +x "$W/spc-fail"
+printf '#!/bin/sh\nexit 75\n' > "$W/spc-fail-quiet"; chmod +x "$W/spc-fail-quiet"
+printf '#!/bin/sh\nprintf "%%s" '"'"'{"alpha": {"old": "1", "new": "1"}, "beta": {"old": "2", "new": ""}}'"'"'\n' > "$W/spc-gap"; chmod +x "$W/spc-gap"
+printf '#!/bin/sh\necho "notice: asked https://api.github.com/repos/x/y/releases/latest" >&2\nprintf "%%s" '"'"'%s'"'"'\n' "$GOOD" > "$W/spc-noisy"; chmod +x "$W/spc-noisy"
+probes() { if [ -f "$W/probe-calls" ]; then wc -l < "$W/probe-calls" | tr -d ' '; else echo 0; fi; }
+runp() { # runp SCRIPT SPC: the lookup with a stand-in probe
+	: > "$W/spc-calls"; rm -f "$W/out.json" "$W/probe-calls"
+	LOOKUP_WORK="$W" SPC="$2" RATE_NOTE=true PROBE="$W/probe" TAKE="sh $HERE/take-check-update.sh" GITHUB_TOKEN=tok-SECRET-123 \
+		sh "$1" "$W/seed-none" "$W/out.json" "$W/lock.json" "alpha,beta" > "$W/log" 2>&1
+}
 calls() { wc -l < "$W/spc-calls" | tr -d ' '; }
 
 cases() { # cases SCRIPT
@@ -37,6 +48,14 @@ cases() { # cases SCRIPT
 	if [ "$(calls)" = 1 ] && jq -e '.beta.new == "3"' "$W/out.json" > /dev/null 2>&1; then ok "A0b without an answer the lookup is made once, as before"; else bad "A0b without an answer the lookup is made once, as before"; fi
 	run "$S" "$W/seed-bad"
 	if [ "$(calls)" = 0 ] && [ "$(jq -c . "$W/out.json" 2> /dev/null)" = "{}" ] && grep -q 'not a JSON object' "$W/log"; then ok "A0c an answer that is not a JSON object gives {} and says so, with no lookup"; else bad "A0c an answer that is not a JSON object gives {} and says so, with no lookup"; fi
+	runp "$S" "$W/spc-fail"
+	if [ "$(probes)" = 1 ] && grep -q 'https://api.github.com/repos/x/y/releases/latest' "$W/probe-calls"; then ok "A2a a failed lookup makes one probe of the address spc named"; else bad "A2a a failed lookup makes one probe of the address spc named"; fi
+	runp "$S" "$W/spc-noisy"
+	if [ "$(probes)" = 0 ]; then ok "A2b a lookup that worked makes no probe"; else bad "A2b a lookup that worked makes no probe"; fi
+	runp "$S" "$W/spc-fail-quiet"
+	if [ "$(probes)" = 0 ] && grep -q 'names no GitHub address' "$W/log"; then ok "A2c a failure without an address in spc's error says so and makes no probe"; else bad "A2c a failure without an address in spc's error says so and makes no probe"; fi
+	runp "$S" "$W/spc-gap"
+	if [ "$(probes)" = 0 ] && grep -q 'names no GitHub address' "$W/log"; then ok "A2d a library without a result (not a known gap) is noticed"; else bad "A2d a library without a result (not a known gap) is noticed"; fi
 	if ! grep -q 'tok-SECRET-123' "$W/log"; then ok "A0c2 the token is not in the log"; else bad "A0c2 the token is not in the log"; fi
 }
 cases "$HERE/lookup-or-reuse.sh"
@@ -62,6 +81,9 @@ control() { # control NAME SED_EXPRESSION EXPECTED_FAILURE_TEXT
 }
 control ignore_seed 's#^if \[ -f "\${SEED}/check-update.json" \]; then#if false; then#' 'A0a '
 control trust_seed 's#if jq -e .type == "object". "\${SEED}/check-update.json" > /dev/null 2>&1; then#if true; then#' 'A0c '
+control always_probe 's#^if \[ "\${spc_status}" != 0 \] || \[ "\${unexpected:-0}" != 0 \]; then#if true; then#' 'A2b '
+control never_probe 's#^if \[ "\${spc_status}" != 0 \] || \[ "\${unexpected:-0}" != 0 \]; then#if false; then#' 'A2a '
+control ignores_gap 's#- \["sqlite", "frankenphp"\]#- ["sqlite", "frankenphp", "beta"]#' 'A2d '
 control always_look_up 's#^	exit 0$#	:#' 'A0a '
 wire_control() { # wire_control NAME FILE SED EXPRESSION
 	mkdir -p "$W/m/.github/workflows" "$W/m/php-hardened"

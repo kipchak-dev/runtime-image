@@ -17,6 +17,7 @@ SEED="${1:?SEED}"; OUT="${2:?OUT}"; LOCK="${3:?LOCK}"; ARTIFACTS="${4:?ARTIFACTS
 SPC="${SPC:-./bin/spc}"
 RATE_NOTE="${RATE_NOTE:-php -n /usr/local/bin/github-rate-note.php}"
 TAKE="${TAKE:-sh /usr/local/bin/take-check-update.sh}"
+PROBE="${PROBE:-php -n /usr/local/bin/github-probe.php}"
 
 if [ -f "${SEED}/check-update.json" ]; then
 	if jq -e 'type == "object"' "${SEED}/check-update.json" > /dev/null 2>&1; then
@@ -37,4 +38,17 @@ lookups_from="$(date +%s)"
 lookups_seconds=$(( $(date +%s) - lookups_from ))
 ${RATE_NOTE} "after the lookups" || true
 ${TAKE} "${WORK}"/check-update.raw "${spc_status}" "${LOCK}" "${OUT}" "${WORK}"/check-update.err "${lookups_seconds}"
+
+# Step A2 (K-REG-8, amendment 2): when the lookups failed, or a library other than the two known gaps (sqlite and frankenphp,
+# which have no version to look up) has no result, spc's error names a GitHub address but not why the request failed. One
+# direct request to that address says: status, Retry-After, the x-ratelimit headers, and whether the token was sent.
+unexpected="$(jq -r '[to_entries[] | select((.value | type) == "object" and ((.value.new // "") == "")) | .key] - ["sqlite", "frankenphp"] | length' "${OUT}" 2> /dev/null || echo 0)"
+if [ "${spc_status}" != 0 ] || [ "${unexpected:-0}" != 0 ]; then
+	address="$(grep -ao 'https://api\.github\.com/[A-Za-z0-9._~:/?&=%+,@-]*' "${WORK}"/check-update.err 2> /dev/null | head -n 1)"
+	if [ -n "${address}" ]; then
+		${PROBE} "${address}" || true
+	else
+		echo "lookup-or-reuse: the lookups failed, and spc's error names no GitHub address, so no probe is made."
+	fi
+fi
 echo "lookup-or-reuse: the answer's sha256 is $(sha256sum "${OUT}" | cut -d' ' -f1)."

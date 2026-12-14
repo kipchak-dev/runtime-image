@@ -25,6 +25,8 @@ jobs:
         run: php php-hardened/tests/github-rate-limit-test.php
       - name: The GitHub allowance line in the sources comparison (K-REG-8)
         run: php php-hardened/tests/github-rate-note-test.php
+      - name: The probe of a failed lookup (K-REG-8, amendment 2)
+        run: sh php-hardened/tests/github-probe-controls-test.sh
       - name: One lookup per job (K-REG-8, amendment 2)
         run: sh php-hardened/tests/lookup-or-reuse-test.sh
       - name: The source-age check
