@@ -233,6 +233,36 @@ jobs:
         with:
           path: ${{ runner.temp }}/downloads-cache
           key: ${{ env.CACHE_PREFIX }}${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.php.line }}
+      # One lookup per job (K-REG-8, amendment 2): the source set build took the lookup answer; this exports it from that build's
+      # cache (the same inputs, so nothing is built or looked up again) for the runtime build below, which then makes no
+      # lookup of its own. The directory exists and stays empty when the source set build did not succeed or this step does
+      # not, and the runtime build then looks up as it always did.
+      - name: Make the directory for the lookup answer
+        run: mkdir -p "$RUNNER_TEMP/lookup-answer"
+      - name: Take the lookup answer of the source set build
+        id: lookup-answer
+        if: ${{ !cancelled() && (steps.sources.outcome == 'success' || steps.sources-retry.outcome == 'success') }}
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: php-hardened
+          target: lookup-answer
+          platforms: linux/${{ matrix.platform.arch }}
+          provenance: false
+          sbom: false
+          secrets: github_token=${{ github.token }}
+          build-contexts: downloads-seed=${{ runner.temp }}/downloads-seed
+          build-args: |
+            PHP_VERSION=${{ matrix.php.release }}
+            SOURCES_EPOCH=${{ needs.resolve.outputs.epoch }}
+            SOURCES_SET=${{ matrix.php.set }}
+          outputs: type=local,dest=${{ runner.temp }}/lookup-answer
+      - name: Prove that the export made no lookup
+        if: ${{ steps.lookup-answer.outcome == 'success' }}
+        run: |
+          set -eu
+          docker buildx history logs > "$RUNNER_TEMP/lookup-answer-export.log" 2>&1
+          sh php-hardened/check-lookup-export.sh "$RUNNER_TEMP/lookup-answer-export.log" "$RUNNER_TEMP/lookup-answer"
       - name: Build the runtime
         id: runtime
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -243,6 +273,7 @@ jobs:
           provenance: false
           sbom: false
           secrets: github_token=${{ github.token }}
+          build-contexts: lookup-seed=${{ runner.temp }}/lookup-answer
           build-args: |
             PHP_VERSION=${{ matrix.php.release }}
             SOURCES_EPOCH=${{ needs.resolve.outputs.epoch }}

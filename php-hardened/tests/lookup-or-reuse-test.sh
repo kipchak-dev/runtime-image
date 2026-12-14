@@ -1,0 +1,102 @@
+#!/bin/sh
+# K-REG-8, amendment 2, step A0: one lookup per job. lookup-or-reuse.sh makes no lookup when the source set build's answer is
+# there, and looks up as before when it is not. A stand-in for spc records every call. Each guard is then removed in turn
+# (a negative control) and the case that depends on it must fail. No network, no spc.
+#
+#   sh php-hardened/tests/lookup-or-reuse-test.sh
+set -u
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$HERE/.." && pwd)"
+W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+fail=0
+command -v jq > /dev/null || { echo "FAIL: jq is required"; exit 1; }
+ok() { echo "ok: $1"; }
+bad() { echo "FAIL: $1"; fail=1; }
+
+printf '{"alpha":{"source":{"filename":"alpha-1.tar.gz"}},"beta":{"source":{"filename":"beta-2.tar.gz"}}}' > "$W/lock.json"
+GOOD='{"alpha": {"old": "1", "new": "1"}, "beta": {"old": "2", "new": "3"}}'
+# The stand-in for spc: records that it was called, and answers.
+printf '#!/bin/sh\necho called >> "%s/spc-calls"\nprintf "%%s" '"'"'%s'"'"'\n' "$W" "$GOOD" > "$W/spc"
+chmod +x "$W/spc"
+
+run() { # run SCRIPT SEEDDIR: the log in $W/log, the answer in $W/out.json, the calls in $W/spc-calls
+	: > "$W/spc-calls"; rm -f "$W/out.json"
+	LOOKUP_WORK="$W" SPC="$W/spc" RATE_NOTE=true TAKE="sh $HERE/take-check-update.sh" GITHUB_TOKEN=tok-SECRET-123 \
+		sh "$1" "$2" "$W/out.json" "$W/lock.json" "alpha,beta" > "$W/log" 2>&1
+}
+calls() { wc -l < "$W/spc-calls" | tr -d ' '; }
+
+cases() { # cases SCRIPT
+	S="$1"
+	mkdir -p "$W/seed-good" "$W/seed-bad" "$W/seed-none"
+	printf '%s' "$GOOD" > "$W/seed-good/check-update.json"
+	printf 'not json at all' > "$W/seed-bad/check-update.json"
+	run "$S" "$W/seed-good"
+	if [ "$(calls)" = 0 ] && jq -e '.beta.new == "3"' "$W/out.json" > /dev/null 2>&1 && grep -q 'none is made in this stage' "$W/log"; then ok "A0a with the source set build's answer no lookup is made, and the answer is used"; else bad "A0a with the source set build's answer no lookup is made, and the answer is used"; fi
+	run "$S" "$W/seed-none"
+	if [ "$(calls)" = 1 ] && jq -e '.beta.new == "3"' "$W/out.json" > /dev/null 2>&1; then ok "A0b without an answer the lookup is made once, as before"; else bad "A0b without an answer the lookup is made once, as before"; fi
+	run "$S" "$W/seed-bad"
+	if [ "$(calls)" = 0 ] && [ "$(jq -c . "$W/out.json" 2> /dev/null)" = "{}" ] && grep -q 'not a JSON object' "$W/log"; then ok "A0c an answer that is not a JSON object gives {} and says so, with no lookup"; else bad "A0c an answer that is not a JSON object gives {} and says so, with no lookup"; fi
+	if ! grep -q 'tok-SECRET-123' "$W/log"; then ok "A0c2 the token is not in the log"; else bad "A0c2 the token is not in the log"; fi
+}
+cases "$HERE/lookup-or-reuse.sh"
+
+# A0d: the wiring. The build hands the answer from the source set build to the runtime build, and the stage reads it.
+wiring() { # wiring WORKFLOW DOCKERFILE AFTERCOMPILE
+	runtime="$(awk '/- name: Build the runtime/{f=1} f' "$1" | head -n 25)"
+	printf '%s' "$runtime" | grep -q 'build-contexts: lookup-seed=' \
+		&& grep -q 'target: lookup-answer' "$1" \
+		&& grep -q '^FROM scratch AS lookup-seed' "$2" \
+		&& grep -q '^FROM scratch AS lookup-answer' "$2" \
+		&& grep -q 'from=lookup-seed,target=/lookup-seed' "$2" \
+		&& grep -q 'lookup-or-reuse.sh /lookup-seed ' "$3"
+}
+if wiring "$ROOT/.github/workflows/build.yml" "$HERE/Dockerfile" "$HERE/after-compile.sh"; then ok "A0d the runtime build is handed the answer and the stage reads it"; else bad "A0d the runtime build is handed the answer and the stage reads it"; fi
+
+# Negative controls.
+control() { # control NAME SED_EXPRESSION EXPECTED_FAILURE_TEXT
+	sed "$2" "$HERE/lookup-or-reuse.sh" > "$W/mutant.sh"
+	if cmp -s "$HERE/lookup-or-reuse.sh" "$W/mutant.sh"; then bad "control $1 changed nothing"; return; fi
+	out="$(cases "$W/mutant.sh" 2>&1 || true)"
+	if printf '%s' "$out" | grep -q -- "FAIL: $3"; then ok "control $1: the test catches it"; else bad "control $1: the test did not notice"; fi
+}
+control ignore_seed 's#^if \[ -f "\${SEED}/check-update.json" \]; then#if false; then#' 'A0a '
+control trust_seed 's#if jq -e .type == "object". "\${SEED}/check-update.json" > /dev/null 2>&1; then#if true; then#' 'A0c '
+control always_look_up 's#^	exit 0$#	:#' 'A0a '
+wire_control() { # wire_control NAME FILE SED EXPRESSION
+	mkdir -p "$W/m/.github/workflows" "$W/m/php-hardened"
+	cp "$ROOT/.github/workflows/build.yml" "$W/m/.github/workflows/"; cp "$HERE/Dockerfile" "$HERE/after-compile.sh" "$W/m/php-hardened/"
+	sed -i "$3" "$W/m/$2"
+	if wiring "$W/m/.github/workflows/build.yml" "$W/m/php-hardened/Dockerfile" "$W/m/php-hardened/after-compile.sh"; then bad "control $1: the test did not notice"; else ok "control $1: the test catches it"; fi
+}
+wire_control no_context .github/workflows/build.yml 's#build-contexts: lookup-seed=#build-contexts: not-the-seed=#'
+wire_control no_mount php-hardened/Dockerfile 's#from=lookup-seed,target=/lookup-seed#from=sources,target=/lookup-seed#'
+wire_control no_call php-hardened/after-compile.sh 's#lookup-or-reuse.sh /lookup-seed #lookup-or-reuse.sh /nowhere #'
+
+# A0e: the export proves that it made no lookup (check-lookup-export.sh); a cache miss stops the job.
+exp_cases() { # exp_cases SCRIPT
+	E="$1"; mkdir -p "$W/exp"
+	printf '%s' "$GOOD" > "$W/exp/check-update.json"
+	printf '#1 [lookup-answer 1/1] COPY --from=binary /tmp/check-update.json /check-update.json\n#1 CACHED\n' > "$W/hit.log"
+	printf '#1 [binary 5/5] RUN after-compile\n#1 1.0 before the lookups: GitHub allowance\n#1 9.0 after the lookups: GitHub allowance\n' > "$W/miss.log"
+	if sh "$E" "$W/hit.log" "$W/exp" > "$W/e.out" 2>&1 && grep -q 'made no lookup' "$W/e.out" && grep -q "$(sha256sum "$W/exp/check-update.json" | cut -d' ' -f1)" "$W/e.out"; then ok "A0e a cached export passes and prints the answer's sha256"; else bad "A0e a cached export passes and prints the answer's sha256"; fi
+	if ! sh "$E" "$W/miss.log" "$W/exp" > "$W/e.out" 2>&1 && grep -q 'cache miss' "$W/e.out"; then ok "A0f an export that ran the lookups stops the job"; else bad "A0f an export that ran the lookups stops the job"; fi
+	rm -f "$W/exp/check-update.json"
+	if ! sh "$E" "$W/hit.log" "$W/exp" > "$W/e.out" 2>&1; then ok "A0g a missing answer stops the job"; else bad "A0g a missing answer stops the job"; fi
+	printf 'x' > "$W/exp/check-update.json"
+	if ! sh "$E" "$W/hit.log" "$W/exp" > "$W/e.out" 2>&1; then ok "A0g2 an answer that is not a JSON object stops the job"; else bad "A0g2 an answer that is not a JSON object stops the job"; fi
+	printf '%s' "$GOOD" > "$W/exp/check-update.json"
+	if ! sh "$E" "$W/nonexistent.log" "$W/exp" > "$W/e.out" 2>&1; then ok "A0h an unreadable log proves nothing and stops the job"; else bad "A0h an unreadable log proves nothing and stops the job"; fi
+}
+exp_cases "$HERE/check-lookup-export.sh"
+exp_control() { # exp_control NAME SED EXPECTED
+	sed "$2" "$HERE/check-lookup-export.sh" > "$W/emutant.sh"
+	if cmp -s "$HERE/check-lookup-export.sh" "$W/emutant.sh"; then bad "control $1 changed nothing"; return; fi
+	out="$(exp_cases "$W/emutant.sh" 2>&1 || true)"
+	if printf '%s' "$out" | grep -q -- "FAIL: $3"; then ok "control $1: the test catches it"; else bad "control $1: the test did not notice"; fi
+}
+exp_control no_miss_check 's#^if grep -aq .*#if false; then#' 'A0f '
+exp_control no_json_check 's#^if ! jq -e .type == "object". .*#if false; then#' 'A0g'
+exp_control no_log_check 's#^if \[ ! -r "\${LOG}" \]; then#if false; then#' 'A0h '
+
+if [ "$fail" -eq 0 ]; then echo "lookup-or-reuse: every case and control behaves as stated"; else exit 1; fi

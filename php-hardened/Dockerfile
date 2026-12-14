@@ -41,6 +41,10 @@ FROM scratch AS sources
 # which then skips each one it finds.
 FROM scratch AS downloads-seed
 
+# The lookup answer the source set build of the same job took (K-REG-8, amendment 2): empty unless the build workflow names a
+# `lookup-seed` build context, which holds check-update.json. With it the build makes no lookup of its own.
+FROM scratch AS lookup-seed
+
 FROM ${COMPOSER_IMAGE} AS composer
 
 FROM ${FRANKENPHP_BUILDER} AS binary
@@ -73,7 +77,7 @@ ARG SOURCES_EPOCH
 ARG SOURCES_REVISION
 ARG TARGETARCH
 
-COPY build-frankenphp.sh after-compile.sh take-check-update.sh check-sources.php check-download-urls.sh github-rate-limit.php github-rate-note.php sumdb-prove.sh /usr/local/bin/
+COPY build-frankenphp.sh after-compile.sh take-check-update.sh check-sources.php check-download-urls.sh github-rate-limit.php github-rate-note.php lookup-or-reuse.sh sumdb-prove.sh /usr/local/bin/
 COPY tests/check-sources-test.php /usr/local/bin/tests/
 # Two steps. The download step fetches everything, with the network; downloaded sources are cached for the epoch, so
 # retried and repeated builds do not download them again. The GitHub token reaches it only as a secret mount, never as
@@ -101,6 +105,7 @@ RUN --network=none \
 RUN --mount=type=secret,id=github_token \
 	--mount=type=cache,id=spc-sources-${SOURCES_REVISION}-${TARGETARCH}-${SOURCES_EPOCH},target=/go/src/app/dist/static-php-cli/downloads,sharing=locked \
 	--mount=type=bind,from=sources,target=/sources \
+	--mount=type=bind,from=lookup-seed,target=/lookup-seed \
 	SQLITE_VERSION=${SQLITE_VERSION} SQLITE_ARCHIVE=${SQLITE_ARCHIVE} SQLITE_SHA3=${SQLITE_SHA3} \
 	STEP_CRYPTO_VERSION=${STEP_CRYPTO_VERSION} STEP_CERTIFICATES_VERSION=${STEP_CERTIFICATES_VERSION} XCADDY_VERSION=${XCADDY_VERSION} \
 	bash /usr/local/bin/after-compile.sh
@@ -138,7 +143,7 @@ RUN mkdir -p /rootfs/usr/share/kipchak-runtime/THIRD-PARTY-LICENCES/debian-ca-ce
 	&& cp /usr/share/doc/ca-certificates/copyright /rootfs/usr/share/kipchak-runtime/THIRD-PARTY-LICENCES/debian-ca-certificates/
 # What NOTICE.md says the image carries: the notice, the build recipe, and the LGPL libraries' sources as built.
 COPY NOTICE.md /rootfs/usr/share/kipchak-runtime/NOTICE.md
-COPY Dockerfile build.sh build-frankenphp.sh after-compile.sh take-check-update.sh alpine-fetch.sh alpine-licences.sh alpine-verify.sh check-sources.php check-download-urls.sh github-rate-limit.php github-rate-note.php sumdb-prove.sh debian-sources.sh \
+COPY Dockerfile build.sh build-frankenphp.sh after-compile.sh take-check-update.sh alpine-fetch.sh alpine-licences.sh alpine-verify.sh check-sources.php check-download-urls.sh github-rate-limit.php github-rate-note.php lookup-or-reuse.sh sumdb-prove.sh debian-sources.sh \
 	fetch-sources.sh README.md NOTICE.md /rootfs/usr/share/kipchak-runtime/source/recipe/
 COPY tests/ /rootfs/usr/share/kipchak-runtime/source/recipe/tests/
 COPY etc/ /rootfs/usr/share/kipchak-runtime/source/recipe/etc/
@@ -305,7 +310,7 @@ RUN printf 'php %s\narch %s\ndockerfile %s\nbuilder %s\ndebian %s\nalpine %s\nco
 # it, is published: build-frankenphp.sh with SET_CHECK=1 takes every download, Go, xcaddy and every Go module from the
 # set alone, with this build's settings, and stops before compiling (see build-frankenphp.sh).
 FROM ${FRANKENPHP_BUILDER} AS set-check
-COPY build-frankenphp.sh after-compile.sh take-check-update.sh check-sources.php check-download-urls.sh github-rate-limit.php github-rate-note.php sumdb-prove.sh /usr/local/bin/
+COPY build-frankenphp.sh after-compile.sh take-check-update.sh check-sources.php check-download-urls.sh github-rate-limit.php github-rate-note.php lookup-or-reuse.sh sumdb-prove.sh /usr/local/bin/
 COPY tests/check-sources-test.php /usr/local/bin/tests/
 COPY --from=binary /out/build.env /tmp/build.env
 RUN --network=none --mount=type=bind,from=sources-index,source=/set,target=/sources \
@@ -325,6 +330,12 @@ RUN apk add --no-cache -q tar \
 
 FROM scratch AS sources-set
 COPY --from=sources-pack /set/ /
+
+# The lookup answer of this build, for the build workflow to hand to the runtime build of the same job (lookup-seed). It
+# reads the binary stage the source set build ran, so with the same inputs it is built from that build's cache and makes no
+# lookup of its own.
+FROM scratch AS lookup-answer
+COPY --from=binary /tmp/check-update.json /check-update.json
 
 
 # The downloads directory as the download cache holds it, for the build workflow to save between jobs
