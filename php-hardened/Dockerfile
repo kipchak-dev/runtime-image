@@ -60,10 +60,10 @@ ARG SQLITE_VERSION=3.54.1
 ARG SQLITE_ARCHIVE=2026/sqlite-autoconf-3540100.tar.gz
 ARG SQLITE_SHA3=b6ced585c750916b1052667239a12c25a7ff34e7f06e1e6e01ecb0427657d9c4
 # Caddy 2.11.9 reaches go-jose/v3 through its internal CA, and v3 has a High advisory with no fix: go.step.sm/crypto 0.93.0 and
-# smallstep/certificates' master use v4 only, and the latter has no release yet. after-compile.sh fails if v3 is linked, and
-# check-sources.php reports an unreleased pin as behind, by its own age. Move to a release as soon as one exists.
-ARG STEP_CRYPTO_VERSION=v0.93.0
-ARG STEP_CERTIFICATES_VERSION=v0.30.3-0.20261105213751-6d5a251fbe01
+# later, and smallstep/certificates 0.31.0 and later, use v4 only. after-compile.sh fails if v3 is linked. certificates 0.31.0
+# requires crypto 0.95.0, so the two move together.
+ARG STEP_CRYPTO_VERSION=v0.96.0
+ARG STEP_CERTIFICATES_VERSION=v0.31.0
 # static-php-cli installs xcaddy from its master branch whenever its Go differs from the builder image's, and @master can
 # neither be resolved from a source set offline nor be rebuilt to the same thing later: build-frankenphp.sh pins it.
 ARG XCADDY_VERSION=v0.4.7
