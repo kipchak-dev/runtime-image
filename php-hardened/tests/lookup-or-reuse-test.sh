@@ -21,7 +21,7 @@ chmod +x "$W/spc"
 
 run() { # run SCRIPT SEEDDIR: the log in $W/log, the answer in $W/out.json, the calls in $W/spc-calls
 	: > "$W/spc-calls"; rm -f "$W/out.json"
-	LOOKUP_WORK="$W" SPC="$W/spc" RATE_NOTE=true TAKE="sh $HERE/take-check-update.sh" GITHUB_TOKEN=tok-SECRET-123 \
+	LOOKUP_PAUSE=0 LOOKUP_WORK="$W" SPC="$W/spc" RATE_NOTE=true TAKE="sh $HERE/take-check-update.sh" GITHUB_TOKEN=tok-SECRET-123 \
 		sh "$1" "$2" "$W/out.json" "$W/lock.json" "alpha,beta" > "$W/log" 2>&1
 }
 printf '#!/bin/sh\necho "$1" >> "%s/probe-calls"\n' "$W" > "$W/probe"; chmod +x "$W/probe"
@@ -29,10 +29,12 @@ printf '#!/bin/sh\necho "Download failed: Failed to get GitHub latest release fo
 printf '#!/bin/sh\nexit 75\n' > "$W/spc-fail-quiet"; chmod +x "$W/spc-fail-quiet"
 printf '#!/bin/sh\nprintf "%%s" '"'"'{"alpha": {"old": "1", "new": "1"}, "beta": {"old": "2", "new": ""}}'"'"'\n' > "$W/spc-gap"; chmod +x "$W/spc-gap"
 printf '#!/bin/sh\necho "notice: asked https://api.github.com/repos/x/y/releases/latest" >&2\nprintf "%%s" '"'"'%s'"'"'\n' "$GOOD" > "$W/spc-noisy"; chmod +x "$W/spc-noisy"
+printf '#!/bin/sh\nn=$(cat "%s/n" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "%s/n"; echo called >> "%s/spc-calls"\nif [ "$n" -lt 3 ]; then echo "Download failed: Failed to get GitHub release API info for x/y from https://api.github.com/repos/x/y/releases" >&2; exit 75; fi\nprintf "%%s" '"'"'%s'"'"'\n' "$W" "$W" "$W" "$GOOD" > "$W/spc-flaky"; chmod +x "$W/spc-flaky"
+printf '#!/bin/sh\necho called >> "%s/spc-calls"\necho "Download failed: Failed to get GitHub latest release for x/y from https://api.github.com/repos/x/y/releases/latest" >&2\nexit 75\n' "$W" > "$W/spc-fail-counted"; chmod +x "$W/spc-fail-counted"
 probes() { if [ -f "$W/probe-calls" ]; then wc -l < "$W/probe-calls" | tr -d ' '; else echo 0; fi; }
 runp() { # runp SCRIPT SPC: the lookup with a stand-in probe
 	: > "$W/spc-calls"; rm -f "$W/out.json" "$W/probe-calls"
-	LOOKUP_WORK="$W" SPC="$2" RATE_NOTE=true PROBE="$W/probe" TAKE="sh $HERE/take-check-update.sh" GITHUB_TOKEN=tok-SECRET-123 \
+	LOOKUP_PAUSE=0 LOOKUP_WORK="$W" SPC="$2" RATE_NOTE=true PROBE="$W/probe" TAKE="sh $HERE/take-check-update.sh" GITHUB_TOKEN=tok-SECRET-123 \
 		sh "$1" "$W/seed-none" "$W/out.json" "$W/lock.json" "alpha,beta" > "$W/log" 2>&1
 }
 calls() { wc -l < "$W/spc-calls" | tr -d ' '; }
@@ -56,6 +58,10 @@ cases() { # cases SCRIPT
 	if [ "$(probes)" = 0 ] && grep -q 'names no GitHub address' "$W/log"; then ok "A2c a failure without an address in spc's error says so and makes no probe"; else bad "A2c a failure without an address in spc's error says so and makes no probe"; fi
 	runp "$S" "$W/spc-gap"
 	if [ "$(probes)" = 0 ] && grep -q 'names no GitHub address' "$W/log"; then ok "A2d a library without a result (not a known gap) is noticed"; else bad "A2d a library without a result (not a known gap) is noticed"; fi
+	rm -f "$W/n"; runp "$S" "$W/spc-flaky"
+	if [ "$(calls)" = 3 ] && jq -e '.beta.new == "3"' "$W/out.json" > /dev/null 2>&1 && [ "$(probes)" = 0 ] && grep -q 'try 1 of 3 failed' "$W/log"; then ok "R1 a lookup that fails twice and then answers is repeated, and the answer is used"; else bad "R1 a lookup that fails twice and then answers is repeated, and the answer is used"; fi
+	runp "$S" "$W/spc-fail-counted"
+	if [ "$(calls)" = 3 ] && [ "$(probes)" = 1 ]; then ok "R2 a lookup that always fails is tried three times, not more, and probed once"; else bad "R2 a lookup that always fails is tried three times, not more, and probed once"; fi
 	if ! grep -q 'tok-SECRET-123' "$W/log"; then ok "A0c2 the token is not in the log"; else bad "A0c2 the token is not in the log"; fi
 }
 cases "$HERE/lookup-or-reuse.sh"
@@ -84,6 +90,8 @@ control trust_seed 's#if jq -e .type == "object". "\${SEED}/check-update.json" >
 control always_probe 's#^if \[ "\${spc_status}" != 0 \] || \[ "\${unexpected:-0}" != 0 \]; then#if true; then#' 'A2b '
 control never_probe 's#^if \[ "\${spc_status}" != 0 \] || \[ "\${unexpected:-0}" != 0 \]; then#if false; then#' 'A2a '
 control ignores_gap 's#- \["sqlite", "frankenphp"\]#- ["sqlite", "frankenphp", "beta"]#' 'A2d '
+control no_retry 's#|| \[ "\${try}" -ge "\${TRIES}" \]#|| true#' 'R1 '
+control more_tries 's#"\${try}" -ge "\${TRIES}"#"\${try}" -ge 5#' 'R2 '
 control always_look_up 's#^	exit 0$#	:#' 'A0a '
 wire_control() { # wire_control NAME FILE SED EXPRESSION
 	mkdir -p "$W/m/.github/workflows" "$W/m/php-hardened"

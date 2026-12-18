@@ -30,11 +30,26 @@ if [ -f "${SEED}/check-update.json" ]; then
 	exit 0
 fi
 
-spc_status=0
+# K-REG-8: spc's request for one library's release list can hang (952 s for unicode-org/icu, then "Download failed") while
+# the same address answers in under a second a moment later. Each try is bounded and a failed try is repeated, at most
+# LOOKUP_TRIES tries in all (default 3, each at most LOOKUP_SECONDS, default 300, with LOOKUP_PAUSE seconds between, default
+# 20). The log says each try. The last try's answer is kept, as before.
+TRIES="${LOOKUP_TRIES:-3}"; LIMIT="${LOOKUP_SECONDS:-300}"; PAUSE="${LOOKUP_PAUSE:-20}"
+BOUND=""
+if command -v timeout > /dev/null 2>&1; then BOUND="timeout ${LIMIT}"; fi
 # GitHub's allowance as the token sees it, before and after the lookups (K-REG-8): counts and times only.
 ${RATE_NOTE} "before the lookups" || true
 lookups_from="$(date +%s)"
-"${SPC}" check-update "${ARTIFACTS}" --json --no-motd 2> "${WORK}"/check-update.err > "${WORK}"/check-update.raw || spc_status=$?
+try=1
+while :; do
+	spc_status=0
+	${BOUND} "${SPC}" check-update "${ARTIFACTS}" --json --no-motd 2> "${WORK}"/check-update.err > "${WORK}"/check-update.raw || spc_status=$?
+	if [ "${spc_status}" = 0 ] || [ "${try}" -ge "${TRIES}" ]; then break; fi
+	echo "lookup-or-reuse: try ${try} of ${TRIES} failed (exit status ${spc_status}); spc said: $(tail -n 3 "${WORK}"/check-update.err 2> /dev/null | tr '\n' ' ' | cut -c1-300)"
+	sleep "${PAUSE}"
+	try=$((try + 1))
+done
+[ "${try}" -le 1 ] || echo "lookup-or-reuse: the answer is that of try ${try} of ${TRIES} (exit status ${spc_status})."
 lookups_seconds=$(( $(date +%s) - lookups_from ))
 ${RATE_NOTE} "after the lookups" || true
 ${TAKE} "${WORK}"/check-update.raw "${spc_status}" "${LOCK}" "${OUT}" "${WORK}"/check-update.err "${lookups_seconds}"

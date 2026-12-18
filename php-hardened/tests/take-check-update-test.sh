@@ -83,6 +83,13 @@ cases() { # cases SCRIPT
 	if ! grep -q 'spc line 1$' "$W/log" && ! grep -q 'spc line 51$' "$W/log" && grep -q 'spc line 52$' "$W/log" && grep -q '251 line(s) in all' "$W/log"; then ok "T12c at most the last 200 lines are shown, and the log says how many there were"; else bad "T12c at most the last 200 lines are shown, and the log says how many there were"; fi
 	slow "$S" 300
 	if grep -q 'the lookups took 300 s' "$W/log" && ! grep -q 'spc line' "$W/log"; then ok "T12d at 300 s or less spc's standard error is not shown for a complete answer"; else bad "T12d at 300 s or less spc's standard error is not shown for a complete answer"; fi
+	# T13 (18 Dec 2026): spc printed nothing (it failed after 952 s). Some jq versions accept an empty file under -e, so the build
+	# kept an EMPTY answer and the export proof stopped the job. A jq that accepts empty input stands in for those versions.
+	mkdir -p "$W/jqbin"; real_jq="$(command -v jq)"
+	printf '#!/bin/sh\nfor a in "$@"; do last="$a"; done\nif [ -f "$last" ] && [ ! -s "$last" ]; then exit 0; fi\nexec "%s" "$@"\n' "$real_jq" > "$W/jqbin/jq"; chmod +x "$W/jqbin/jq"
+	: > "$W/raw"; printf '\xe2\x9c\x98 Download failed\n' > "$W/err"
+	PATH="$W/jqbin:$PATH" sh "$S" "$W/raw" 75 "$W/lock.json" "$W/out.json" "$W/err" > "$W/log" 2>&1
+	if [ "$(jq -c . "$W/out.json" 2> /dev/null)" = "{}" ] && grep -q 'no usable answer' "$W/log"; then ok "T13 an empty answer is not kept, even by a jq that accepts empty input"; else bad "T13 an empty answer is not kept, even by a jq that accepts empty input"; fi
 	: > "$W/argv"; take "$S" "token tok-SECRET-123 in output" 1
 	if [ -s "$W/argv" ] && ! grep -q 'tok-SECRET-123' "$W/argv"; then ok "T6b the token is on no command line"; else bad "T6b the token is on no command line"; fi
 }
@@ -113,6 +120,7 @@ control() { # control NAME SED_EXPRESSION EXPECTED_FAILURE_TEXT
 	if printf '%s' "$out" | grep -q -- "FAIL: $3"; then ok "control $1: the test catches it"; else bad "control $1: the test did not notice"; fi
 }
 control status_decides 's/^if \[ -n "\$wanted" \]/if [ "$STATUS" = 0 ] \&\& [ -n "$wanted" ]/' 'T2 '
+control empty_kept 's#^\[ -s "\$OUT.try" \] || wanted=""#:#' 'T13 '
 control whole_file 's#sed -n ./^{/,\$p. "\$RAW"#cat "$RAW"#' 'T3 '
 control any_object 's/(\. as \$u | \$wanted | all(\. as \$k | (\$u\[\$k\] | type) == "object" and (\$u\[\$k\] | has("old") and has("new"))))/true/' 'T8 '
 control no_empty_note 's/^\tif \[ "\${empty_new:-0}" != 0 \]; then/\tif false; then/' 'T11 '

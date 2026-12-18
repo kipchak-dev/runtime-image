@@ -49,6 +49,8 @@ else
 fi
 
 wanted="$(jq -c '[to_entries[] | select(.value.source != null) | .key]' "$LOCK" 2>/dev/null || true)"
+# An empty file is no answer: jq -e accepts empty input in some versions, and an empty answer then passed as the answer.
+[ -s "$OUT.try" ] || wanted=""
 if [ -n "$wanted" ] && [ "$wanted" != "[]" ] && jq -e --argjson wanted "$wanted" '
 		type == "object" and ($wanted | length) > 0
 		and (. as $u | $wanted | all(. as $k | ($u[$k] | type) == "object" and ($u[$k] | has("old") and has("new"))))' \
