@@ -67,7 +67,15 @@ while read -r origin version; do
 	git archive "${commit}" "${dir_in_aports}" | tar -x --strip-components=2 -C "${out}/aports/${origin}"
 	# The package's files go to a directory of their own, so that the check can say that every file there has a checksum.
 	rm -rf "${stage}/files"; mkdir -p "${stage}/files"
-	if ! (cd "${out}/aports/${origin}" && SRCDEST="${stage}/files" abuild -F fetch > "${stage}/abuild.log" 2>&1); then
+	# A source host that refuses for a moment (gitlab.alpinelinux.org answered 418 to the runner on 18 Dec) is asked again, at
+	# most three tries in all with a pause between; a checksum fault is never repeated.
+	tries=1; fetched=1
+	until (cd "${out}/aports/${origin}" && SRCDEST="${stage}/files" abuild -F fetch > "${stage}/abuild.log" 2>&1); do
+		if grep -q "abuild checksum" "${stage}/abuild.log" || [ "${tries}" -ge "${ALPINE_FETCH_TRIES:-3}" ]; then fetched=0; break; fi
+		echo "Source files not fetched for ${origin} ${version} (try ${tries}); asking again." >&2
+		tries=$((tries + 1)); sleep "${ALPINE_FETCH_PAUSE:-45}"
+	done
+	if [ "${fetched}" = 0 ]; then
 		if grep -q "abuild checksum" "${stage}/abuild.log"; then
 			echo "Checksum mismatch or missing checksum for ${origin} ${version}: $(tail -2 "${stage}/abuild.log" | tr '\n' ' ')" >&2
 		else
