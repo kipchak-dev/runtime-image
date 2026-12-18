@@ -1,6 +1,6 @@
 #!/bin/sh
 # T4 (K-REG-5): the complete job of .github/workflows/build.yml is wired as complete.sh's tests assume. It needs both index
-# stages, runs after a failed index job too (so that a failure is its own, reported by the script), holds only the
+# stages, runs after a failed index job too (so that a failure is its own, reported by the script), only on master (a branch run gets no completion tag), holds only the
 # permissions it needs (no signing, no attestation), runs the complete action for each line, and the index action records
 # the digest that the complete action downloads. Each requirement has a negative control: the workflow with that
 # requirement removed must fail this test. No network.
@@ -26,8 +26,11 @@ need = j.get('needs', [])
 need = [need] if isinstance(need, str) else need
 for n in ('resolve', 'binary-index', 'derived-index'):
     if n not in need: bad.append('the job does not need ' + n)
-if str(j.get('if', '')).replace(' ', '') != '${{!cancelled()}}':
+cond = str(j.get('if', '')).replace(' ', '')
+if '!cancelled()' not in cond:
     bad.append('the job does not run after a failed index job')
+if "github.ref=='refs/heads/master'" not in cond:
+    bad.append('the job runs for a branch other than master')
 perm = j.get('permissions', {})
 if perm != {'contents': 'read', 'packages': 'write'}:
     bad.append('the job holds permissions other than contents: read and packages: write')
@@ -74,6 +77,7 @@ PY
 }
 control "the job does not need the last index stage" "j['needs'].remove('derived-index')"
 control "the job stops when an index job failed" "j.pop('if')"
+control "the job runs for a branch other than master" "j['if']='\${{ !cancelled() }}'"
 control "the job holds a signing permission" "j['permissions']['id-token']='write'"
 control "the job holds the attestation permission" "j['permissions']['attestations']='write'"
 control "the job is not run for each line" "j['strategy']['matrix']['php']='[]'"
