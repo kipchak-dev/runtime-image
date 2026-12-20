@@ -180,7 +180,7 @@ Add `.ini` files to `/etc/frankenphp/php.d/`, or use `php_ini` in the Caddyfile,
   both drivers report that version. It also enables SQLite's `dbstat` table, and fails unless a `dbstat` query works
   in both binaries and both drivers.
 * **go-jose.** Caddy 2.11.9 reaches `go-jose/v3`, which has a High advisory and no fix, through its internal CA. The build
-  requires `go.step.sm/crypto` 0.96.0 and `smallstep/certificates` 0.31.0, which use v4 only, and fails if v3
+  requires `go.step.sm/crypto` 0.96.1 and `smallstep/certificates` 0.31.0, which use v4 only, and fails if v3
   is linked (certificates 0.31.0 requires crypto 0.95.0, so the two move together). The guard alerts when a Caddy release no
   longer needs v3, and when FrankenPHP's own module no longer needs it; remove the pins then. `x/crypto` 0.58.0 is reported by scanners for its `openpgp` package; see the release notes.
 * **What has fallen behind.** `check-sources.php` compares every library with upstream, straight after a fresh download,
