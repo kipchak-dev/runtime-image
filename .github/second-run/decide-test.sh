@@ -24,6 +24,14 @@ jq '(.jobs[] | select(.name | startswith("binary "))) |= (.steps |= ([.[]
 	+ [{name: "Build the source set (retry after a download fault)", conclusion: "failure"},
 	   {name: "Mark a retry that failed on a download", conclusion: "success"}]))' \
 	"$HERE/testdata/jobs-$ID.json" > "$W/due.json" || { echo "FAIL: could not prepare the recorded jobs"; exit 1; }
+# The complete jobs were added after that run (K-REG-5). As run 50783646952 of 21 December 2026 recorded them: the line
+# with the failed binary job fails at the complete action, the other line succeeds.
+jq 'def complete($line; $c): {name: "complete \($line)", conclusion: $c, steps: [{name: "Set up job", conclusion: "success"},
+	   {name: "Run ./.github/actions/complete", conclusion: $c}, {name: "Complete job", conclusion: "success"}]};
+	([.jobs[] | select(.conclusion == "failure" and (.name | startswith("binary "))) | .name | split(" ")[1]] | unique) as $bad
+	| .jobs += [("8.4", "8.5") as $l | complete($l; if ($bad | index([$l])) then "failure" else "success" end)]
+	| .total_count = (.jobs | length)' "$W/due.json" > "$W/complete.json" && mv "$W/complete.json" "$W/due.json" \
+	|| { echo "FAIL: could not add the complete jobs"; exit 1; }
 
 run_json() { # run_json ID EVENT STATUS CONCLUSION CREATED_AT [TITLE]
 	jq -cn --argjson id "$1" --arg e "$2" --arg s "$3" --arg c "$4" --arg at "$5" --arg t "${6:-build}" \
@@ -75,6 +83,12 @@ cases() {
 	not_due "a knock-on job failing at another step" "build 8.5 amd64 failed at"
 	runs "$MONDAY"; jobs '(.jobs[] | select(.name | startswith("binary 8.5 "))) |= (.conclusion = "success" | .steps |= map(.conclusion = "success"))'
 	not_due "knock-on jobs of a PHP line whose binary jobs all succeeded" "no binary job of its PHP line did"
+	runs "$MONDAY"; jobs '(.jobs[] | select(.name == "complete 8.4")).steps |= map(if .name == "Set up job" then .conclusion = "failure" else . end)'
+	not_due "a complete job failing at another step" "complete 8.4 failed at"
+	runs "$MONDAY"; jobs '(.jobs[] | select(.name | startswith("binary 8.5 "))) |= (.conclusion = "success" | .steps |= map(.conclusion = "success"))
+		| (.jobs[] | select(.name | test("^(index|build|alpine) 8[.]5 "))).conclusion = "success"
+		| (.jobs[] | select(.name == "complete 8.5")) |= (.conclusion = "failure" | .steps |= map(if .name == "Run ./.github/actions/complete" then .conclusion = "failure" else . end))'
+	not_due "a complete job failing with no failed binary job of its line" "complete 8.5 failed, and no binary job"
 	runs "$MONDAY"; jobs '(.jobs[] | select(.name == "resolve")).conclusion = "failure"'
 	not_due "the resolve job failed" "resolve failed"
 	runs "$MONDAY"; jobs '(.jobs[] | select(.name == "index 8.4 build")).conclusion = "cancelled"'

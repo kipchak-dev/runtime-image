@@ -7,7 +7,8 @@
 #   - in the run's latest attempt, at least one binary job failed, and each failed binary job failed at the source-set
 #     retry alone, with that retry marked as a download fault;
 #   - every other failed job is a knock-on of a failed binary job of the same PHP line: an index job failing at the
-#     index action, or a build or alpine job failing where it looks for the runtime index;
+#     index action, a build or alpine job failing where it looks for the runtime index, or the complete job failing at the
+#     complete action, which refuses to tag a line whose four builds are not all there;
 #   - every other job succeeded or was skipped: none was cancelled or timed out.
 # A second run is started by hand-start, so it is never the scheduled run considered here: there is no third run.
 # An answer from GitHub that cannot be read fails this script, and nothing is started.
@@ -72,7 +73,7 @@ jobs="$(api "repos/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100")" || 
 # One line for each reason against a second run; no line at all when it is due.
 against="$(printf '%s' "$jobs" | jq -re --arg find "Find this run's runtime index" '
 	def failed_steps: [.steps[] | select(.conclusion != "success" and .conclusion != "skipped") | .name];
-	def line: (.name | capture("^(binary|index|build|alpine) (?<line>[0-9]+\\.[0-9]+) ") | .line);
+	def line: (.name | capture("^(binary|index|build|alpine|complete) (?<line>[0-9]+\\.[0-9]+)( |$)") | .line);
 	if (.jobs | type) != "array" or (.jobs | length) == 0 or .total_count != (.jobs | length)
 	   or ([.jobs[] | select((.name | type) != "string" or (.steps | type) != "array")] | length) > 0
 	then error("not the whole job list") else .jobs end
@@ -90,7 +91,8 @@ against="$(printf '%s' "$jobs" | jq -re --arg find "Find this run's runtime inde
 	     | select(.name | test("^binary [0-9]+\\.[0-9]+ (amd64|arm64)$") | not)
 	     | (if .name | test("^index [0-9]+\\.[0-9]+ (sources|runtime|build|alpine)$") then ["Run ./.github/actions/index"]
 	        elif .name | test("^(build|alpine) [0-9]+\\.[0-9]+ (amd64|arm64)$") then [$find]
-	        else null end) as $knock_on
+	        elif .name | test("^complete [0-9]+\\.[0-9]+$") then ["Run ./.github/actions/complete"]
+        else null end) as $knock_on
 	     | if $knock_on == null then "\(.name) failed"
 	       elif failed_steps != $knock_on then "\(.name) failed at: \(failed_steps | join(", "))"
 	       elif (line as $l | $lines | index([$l])) == null then "\(.name) failed, and no binary job of its PHP line did"
