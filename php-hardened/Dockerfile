@@ -30,7 +30,7 @@ ARG COMPOSER_IMAGE=composer/composer:2-bin@sha256:56a1b0a72bacd78079e3fa49a49e7b
 ARG SOURCES_EPOCH=local
 # Part of the download cache's name. Change it with an override of a recipe's source (SQLite, ICU), which a cache
 # holding the old archive would otherwise ignore until the next week, or to take a security release at once.
-ARG SOURCES_REVISION=3
+ARG SOURCES_REVISION=4
 
 # A source set to build from instead of the network: empty unless the `sources` build context names one, as a
 # rebuild from the mirror does (see the README and build-frankenphp.sh).
