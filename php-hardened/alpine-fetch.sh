@@ -80,6 +80,8 @@ while read -r origin version; do
 			echo "Checksum mismatch or missing checksum for ${origin} ${version}: $(tail -2 "${stage}/abuild.log" | tr '\n' ' ')" >&2
 		else
 			echo "Source files not fetched for ${origin} ${version}" >&2
+			# What abuild reported (URLs and HTTP errors only; no credential is used), so that the cause is in the log.
+			tail -n 6 "${stage}/abuild.log" | cut -c1-300 | sed 's/^/abuild: /' >&2
 		fi
 		failed=$((failed + 1)); continue
 	fi
