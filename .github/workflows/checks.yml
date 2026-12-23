@@ -39,6 +39,8 @@ jobs:
         run: sh php-hardened/tests/downloads-cache-test.sh
       - name: The source set is retried only after a download fault (K-REG-1)
         run: sh php-hardened/tests/download-fault-test.sh
+      - name: Download probe (T9)
+        run: sh php-hardened/tests/download-probe-test.sh
       - name: The answer of spc check-update is kept when it is the answer (K-REG-6)
         run: sh php-hardened/tests/take-check-update-test.sh
       - name: One checksummed fetch of Alpine's sources for the source set and the licence texts (K-REG-4)
