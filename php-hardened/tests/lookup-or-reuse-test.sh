@@ -31,10 +31,12 @@ printf '#!/bin/sh\nprintf "%%s" '"'"'{"alpha": {"old": "1", "new": "1"}, "beta":
 printf '#!/bin/sh\necho "notice: asked https://api.github.com/repos/x/y/releases/latest" >&2\nprintf "%%s" '"'"'%s'"'"'\n' "$GOOD" > "$W/spc-noisy"; chmod +x "$W/spc-noisy"
 printf '#!/bin/sh\nn=$(cat "%s/n" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "%s/n"; echo called >> "%s/spc-calls"\nif [ "$n" -lt 3 ]; then echo "Download failed: Failed to get GitHub release API info for x/y from https://api.github.com/repos/x/y/releases" >&2; exit 75; fi\nprintf "%%s" '"'"'%s'"'"'\n' "$W" "$W" "$W" "$GOOD" > "$W/spc-flaky"; chmod +x "$W/spc-flaky"
 printf '#!/bin/sh\necho called >> "%s/spc-calls"\necho "Download failed: Failed to get GitHub latest release for x/y from https://api.github.com/repos/x/y/releases/latest" >&2\nexit 75\n' "$W" > "$W/spc-fail-counted"; chmod +x "$W/spc-fail-counted"
+printf '#!/bin/sh\necho "$1" >> "%s/dl-calls"\n' "$W" > "$W/dlprobe"; chmod +x "$W/dlprobe"
+dlcalls() { if [ -f "$W/dl-calls" ]; then wc -l < "$W/dl-calls" | tr -d ' '; else echo 0; fi; }
 probes() { if [ -f "$W/probe-calls" ]; then wc -l < "$W/probe-calls" | tr -d ' '; else echo 0; fi; }
 runp() { # runp SCRIPT SPC: the lookup with a stand-in probe
-	: > "$W/spc-calls"; rm -f "$W/out.json" "$W/probe-calls"
-	LOOKUP_PAUSE=0 LOOKUP_WORK="$W" SPC="$2" RATE_NOTE=true PROBE="$W/probe" TAKE="sh $HERE/take-check-update.sh" GITHUB_TOKEN=tok-SECRET-123 \
+	: > "$W/spc-calls"; rm -f "$W/out.json" "$W/probe-calls" "$W/dl-calls"
+	LOOKUP_PAUSE=0 LOOKUP_WORK="$W" SPC="$2" RATE_NOTE=true PROBE="$W/probe" DLPROBE="$W/dlprobe" TAKE="sh $HERE/take-check-update.sh" GITHUB_TOKEN=tok-SECRET-123 \
 		sh "$1" "$W/seed-none" "$W/out.json" "$W/lock.json" "alpha,beta" > "$W/log" 2>&1
 }
 calls() { wc -l < "$W/spc-calls" | tr -d ' '; }
@@ -62,6 +64,9 @@ cases() { # cases SCRIPT
 	if [ "$(calls)" = 3 ] && jq -e '.beta.new == "3"' "$W/out.json" > /dev/null 2>&1 && [ "$(probes)" = 0 ] && grep -q 'try 1 of 3 failed' "$W/log"; then ok "R1 a lookup that fails twice and then answers is repeated, and the answer is used"; else bad "R1 a lookup that fails twice and then answers is repeated, and the answer is used"; fi
 	runp "$S" "$W/spc-fail-counted"
 	if [ "$(calls)" = 3 ] && [ "$(probes)" = 1 ]; then ok "R2 a lookup that always fails is tried three times, not more, and probed once"; else bad "R2 a lookup that always fails is tried three times, not more, and probed once"; fi
+	if [ "$(dlcalls)" = 3 ] && grep -q 'check-update.err' "$W/dl-calls"; then ok "P1 a lookup that always fails has its error read by the file-list probe after every try (K-REG-1)"; else bad "P1 a lookup that always fails has its error read by the file-list probe after every try (K-REG-1)"; fi
+	runp "$S" "$W/spc-noisy"
+	if [ "$(dlcalls)" = 0 ]; then ok "P2 a lookup that worked makes no file-list probe"; else bad "P2 a lookup that worked makes no file-list probe"; fi
 	if ! grep -q 'tok-SECRET-123' "$W/log"; then ok "A0c2 the token is not in the log"; else bad "A0c2 the token is not in the log"; fi
 }
 cases "$HERE/lookup-or-reuse.sh"
@@ -92,6 +97,7 @@ control never_probe 's#^if \[ "\${spc_status}" != 0 \] || \[ "\${unexpected:-0}"
 control ignores_gap 's#- \["sqlite", "frankenphp"\]#- ["sqlite", "frankenphp", "beta"]#' 'A2d '
 control no_retry 's#|| \[ "\${try}" -ge "\${TRIES}" \]#|| true#' 'R1 '
 control more_tries 's#"\${try}" -ge "\${TRIES}"#"\${try}" -ge 5#' 'R2 '
+control no_dl_probe 's#\${DLPROBE} "\${WORK}"/check-update.err || true#true#' 'P1 '
 control always_look_up 's#^	exit 0$#	:#' 'A0a '
 wire_control() { # wire_control NAME FILE SED EXPRESSION
 	mkdir -p "$W/m/.github/workflows" "$W/m/php-hardened"

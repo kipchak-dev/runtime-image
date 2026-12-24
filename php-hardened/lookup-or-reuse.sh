@@ -18,6 +18,7 @@ SPC="${SPC:-./bin/spc}"
 RATE_NOTE="${RATE_NOTE:-php -n /usr/local/bin/github-rate-note.php}"
 TAKE="${TAKE:-sh /usr/local/bin/take-check-update.sh}"
 PROBE="${PROBE:-php -n /usr/local/bin/github-probe.php}"
+DLPROBE="${DLPROBE:-sh /usr/local/bin/download-probe.sh}"
 
 if [ -f "${SEED}/check-update.json" ]; then
 	if jq -e 'type == "object"' "${SEED}/check-update.json" > /dev/null 2>&1; then
@@ -46,9 +47,13 @@ while :; do
 	${BOUND} "${SPC}" check-update "${ARTIFACTS}" --json --no-motd 2> "${WORK}"/check-update.err > "${WORK}"/check-update.raw || spc_status=$?
 	if [ "${spc_status}" = 0 ] || [ "${try}" -ge "${TRIES}" ]; then break; fi
 	echo "lookup-or-reuse: try ${try} of ${TRIES} failed (exit status ${spc_status}); spc said: $(tail -n 3 "${WORK}"/check-update.err 2> /dev/null | tr '\n' ' ' | cut -c1-300)"
+	# K-REG-1: a file list that "no version parsed" names is requested once more and its answer is logged (status, final address,
+	# size, first bytes), because spc's own message does not say what the address answered. It only reports.
+	${DLPROBE} "${WORK}"/check-update.err || true
 	sleep "${PAUSE}"
 	try=$((try + 1))
 done
+[ "${spc_status}" = 0 ] || ${DLPROBE} "${WORK}"/check-update.err || true
 [ "${try}" -le 1 ] || echo "lookup-or-reuse: the answer is that of try ${try} of ${TRIES} (exit status ${spc_status})."
 lookups_seconds=$(( $(date +%s) - lookups_from ))
 ${RATE_NOTE} "after the lookups" || true
