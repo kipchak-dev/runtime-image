@@ -39,6 +39,14 @@ runp() { # runp SCRIPT SPC: the lookup with a stand-in probe
 	LOOKUP_PAUSE=0 LOOKUP_WORK="$W" SPC="$2" RATE_NOTE=true PROBE="$W/probe" DLPROBE="$W/dlprobe" TAKE="sh $HERE/take-check-update.sh" GITHUB_TOKEN=tok-SECRET-123 \
 		sh "$1" "$W/seed-none" "$W/out.json" "$W/lock.json" "alpha,beta" > "$W/log" 2>&1
 }
+printf '#!/bin/sh\necho "download-probe: gmp x status=error: curl: (60) SSL certificate problem"\n' > "$W/dlprobe-cert"; chmod +x "$W/dlprobe-cert"
+printf '#!/bin/sh\necho called >> "%s/spc-calls"\nif grep -rq "ftpmirror.gnu.org" "%s/cfg"; then echo "Download failed: Failed to get gmp file list from https://ftpmirror.gnu.org/gnu/gmp/: no version parsed" >&2; exit 75; fi\nprintf "%%s" '"'"'%s'"'"'\n' "$W" "$W" "$GOOD" > "$W/spc-gnu"; chmod +x "$W/spc-gnu"
+rung() { # rung SCRIPT DLPROBE: the lookup with a configuration that names the redirector
+	mkdir -p "$W/cfg"; printf '{"url":"https://ftpmirror.gnu.org/gnu/gmp/"}\n' > "$W/cfg/gmp.json"
+	: > "$W/spc-calls"; rm -f "$W/out.json" "$W/probe-calls" "$W/dl-calls"
+	LOOKUP_PAUSE=0 LOOKUP_WORK="$W" SPC="$W/spc-gnu" SPCCONFIG="$W/cfg" RATE_NOTE=true PROBE="$W/probe" DLPROBE="$2" TAKE="sh $HERE/take-check-update.sh" GITHUB_TOKEN=tok-SECRET-123 \
+		sh "$1" "$W/seed-none" "$W/out.json" "$W/lock.json" "alpha,beta" > "$W/log" 2>&1
+}
 calls() { wc -l < "$W/spc-calls" | tr -d ' '; }
 
 cases() { # cases SCRIPT
@@ -67,6 +75,11 @@ cases() { # cases SCRIPT
 	if [ "$(dlcalls)" = 3 ] && grep -q 'check-update.err' "$W/dl-calls"; then ok "P1 a lookup that always fails has its error read by the file-list probe after every try (K-REG-1)"; else bad "P1 a lookup that always fails has its error read by the file-list probe after every try (K-REG-1)"; fi
 	runp "$S" "$W/spc-noisy"
 	if [ "$(dlcalls)" = 0 ]; then ok "P2 a lookup that worked makes no file-list probe"; else bad "P2 a lookup that worked makes no file-list probe"; fi
+	rung "$S" "$W/dlprobe-cert"
+	if [ "$(calls)" = 2 ] && jq -e '.beta.new == "3"' "$W/out.json" > /dev/null 2>&1 && grep -q 'read the GNU file lists from https://ftp.gnu.org/gnu/' "$W/log"; then ok "G1 after a certificate refusal the next try reads the GNU lists from ftp.gnu.org and answers"; else bad "G1 after a certificate refusal the next try reads the GNU lists from ftp.gnu.org and answers"; fi
+	if grep -q 'ftpmirror.gnu.org' "$W/cfg/gmp.json" && ! grep -q 'ftp.gnu.org/gnu/gmp' "$W/cfg/gmp.json"; then ok "G2 the configuration is put back after the lookups"; else bad "G2 the configuration is put back after the lookups"; fi
+	rung "$S" "$W/dlprobe"
+	if [ "$(calls)" = 3 ] && ! grep -q 'ftp.gnu.org/gnu/' "$W/log" && grep -q 'ftpmirror.gnu.org' "$W/cfg/gmp.json"; then ok "G3 a failure that is not a certificate refusal does not change the host"; else bad "G3 a failure that is not a certificate refusal does not change the host"; fi
 	if ! grep -q 'tok-SECRET-123' "$W/log"; then ok "A0c2 the token is not in the log"; else bad "A0c2 the token is not in the log"; fi
 }
 cases "$HERE/lookup-or-reuse.sh"
@@ -98,6 +111,9 @@ control ignores_gap 's#- \["sqlite", "frankenphp"\]#- ["sqlite", "frankenphp", "
 control no_retry 's#|| \[ "\${try}" -ge "\${TRIES}" \]#|| true#' 'R1 '
 control more_tries 's#"\${try}" -ge "\${TRIES}"#"\${try}" -ge 5#' 'R2 '
 control no_dl_probe 's#\${DLPROBE} "\${WORK}"/check-update.err || true#true#' 'P1 '
+control no_switch 's#grep -q .curl: (60).#grep -q "curl: (6O)"#' 'G1 '
+control always_switch 's#grep -q .curl: (60).#true#' 'G3 '
+control no_restore 's#^	rm -rf "\${SPCCONFIG}" \&\& cp#	true \&\& cp#' 'G2 '
 control always_look_up 's#^	exit 0$#	:#' 'A0a '
 wire_control() { # wire_control NAME FILE SED EXPRESSION
 	mkdir -p "$W/m/.github/workflows" "$W/m/php-hardened"

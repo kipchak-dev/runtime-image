@@ -19,6 +19,13 @@ RATE_NOTE="${RATE_NOTE:-php -n /usr/local/bin/github-rate-note.php}"
 TAKE="${TAKE:-sh /usr/local/bin/take-check-update.sh}"
 PROBE="${PROBE:-php -n /usr/local/bin/github-probe.php}"
 DLPROBE="${DLPROBE:-sh /usr/local/bin/download-probe.sh}"
+# K-REG-1: the GNU file lists are read through ftpmirror.gnu.org, which sends a runner to any mirror. One mirror (24 December 2026,
+# mirror.keystealth.org) served an incomplete certificate chain, so curl refused it (exit 60) on every try. After such a refusal
+# the remaining tries read the lists from ftp.gnu.org, GNU's own host, whose chain is complete; the check itself stays on. The
+# configuration is put back after the lookups, so nothing else sees the change.
+SPCCONFIG="${SPCCONFIG:-config}"
+GNU_VIA='https://ftpmirror.gnu.org/gnu/'; GNU_OWN='https://ftp.gnu.org/gnu/'
+switched=0
 
 if [ -f "${SEED}/check-update.json" ]; then
 	if jq -e 'type == "object"' "${SEED}/check-update.json" > /dev/null 2>&1; then
@@ -49,10 +56,21 @@ while :; do
 	echo "lookup-or-reuse: try ${try} of ${TRIES} failed (exit status ${spc_status}); spc said: $(tail -n 3 "${WORK}"/check-update.err 2> /dev/null | tr '\n' ' ' | cut -c1-300)"
 	# K-REG-1: a file list that "no version parsed" names is requested once more and its answer is logged (status, final address,
 	# size, first bytes), because spc's own message does not say what the address answered. It only reports.
-	${DLPROBE} "${WORK}"/check-update.err || true
+	probe_out="$(${DLPROBE} "${WORK}"/check-update.err 2>&1 || true)"
+	[ -z "${probe_out}" ] || printf '%s\n' "${probe_out}"
+	if [ "${switched}" = 0 ] && printf '%s' "${probe_out}" | grep -q 'curl: (60)' && [ -d "${SPCCONFIG}" ] \
+		&& grep -rlq "${GNU_VIA}" "${SPCCONFIG}" 2> /dev/null; then
+		rm -rf "${WORK}"/config.before-gnu && cp -a "${SPCCONFIG}" "${WORK}"/config.before-gnu \
+			&& grep -rlZ "${GNU_VIA}" "${SPCCONFIG}" | xargs -0 -r sed -i "s#${GNU_VIA}#${GNU_OWN}#g" && switched=1 \
+			&& echo "lookup-or-reuse: the mirror was refused for its certificate (curl 60); the next tries read the GNU file lists from ${GNU_OWN}."
+	fi
 	sleep "${PAUSE}"
 	try=$((try + 1))
 done
+if [ "${switched}" = 1 ]; then
+	rm -rf "${SPCCONFIG}" && cp -a "${WORK}"/config.before-gnu "${SPCCONFIG}" && rm -rf "${WORK}"/config.before-gnu \
+		&& echo "lookup-or-reuse: the configuration is back as it was."
+fi
 [ "${spc_status}" = 0 ] || ${DLPROBE} "${WORK}"/check-update.err || true
 [ "${try}" -le 1 ] || echo "lookup-or-reuse: the answer is that of try ${try} of ${TRIES} (exit status ${spc_status})."
 lookups_seconds=$(( $(date +%s) - lookups_from ))
