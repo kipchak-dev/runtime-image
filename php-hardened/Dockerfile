@@ -146,6 +146,7 @@ COPY NOTICE.md /rootfs/usr/share/kipchak-runtime/NOTICE.md
 COPY Dockerfile build.sh build-frankenphp.sh after-compile.sh take-check-update.sh alpine-fetch.sh alpine-licences.sh alpine-verify.sh check-sources.php check-download-urls.sh github-rate-limit.php github-rate-note.php github-probe.php lookup-or-reuse.sh sumdb-prove.sh debian-sources.sh \
 	fetch-sources.sh README.md NOTICE.md /rootfs/usr/share/kipchak-runtime/source/recipe/
 COPY tests/ /rootfs/usr/share/kipchak-runtime/source/recipe/tests/
+COPY source-fallback/ /rootfs/usr/share/kipchak-runtime/source/recipe/source-fallback/
 COPY etc/ /rootfs/usr/share/kipchak-runtime/source/recipe/etc/
 COPY var/ /rootfs/usr/share/kipchak-runtime/source/recipe/var/
 COPY --from=binary /out/source-libraries/ /rootfs/usr/share/kipchak-runtime/source/libraries/
@@ -231,6 +232,7 @@ RUN apk upgrade --no-cache \
 # nothing else fetches an Alpine source.
 FROM alpine-base AS alpine-fetch
 COPY alpine-fetch.sh alpine-verify.sh /tmp/
+COPY source-fallback/ /tmp/source-fallback/
 RUN sh /tmp/alpine-fetch.sh /fetched
 
 # The licences of Alpine's own packages: what is installed, and the text of each licence it names. The tools are installed in

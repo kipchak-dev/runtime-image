@@ -75,6 +75,17 @@ while read -r origin version; do
 		echo "Source files not fetched for ${origin} ${version} (try ${tries}); asking again." >&2
 		tries=$((tries + 1)); sleep "${ALPINE_FETCH_PAUSE:-45}"
 	done
+	# source-fallback begin
+	# The upstream hosts failed for this package (not a checksum fault): use the copy kept in source-fallback/ if there is one.
+	# abuild takes a file that is already present and fetches the rest; alpine-verify.sh below refuses a file that does not
+	# have the sha512 of the APKBUILD, so a wrong copy fails the package.
+	if [ "${fetched}" = 0 ] && ! grep -q "abuild checksum" "${stage}/abuild.log" && [ -d "${here}/source-fallback/${origin}" ]; then
+		cp "${here}/source-fallback/${origin}"/* "${stage}/files/"
+		if (cd "${out}/aports/${origin}" && { SRCDEST="${stage}/files" abuild -F "fetch"; } > "${stage}/abuild.log" 2>&1); then
+			fetched=1; echo "Source files of ${origin} ${version} taken from source-fallback/ (the upstream hosts failed)." >&2
+		fi
+	fi
+	# source-fallback end
 	if [ "${fetched}" = 0 ]; then
 		if grep -q "abuild checksum" "${stage}/abuild.log"; then
 			echo "Checksum mismatch or missing checksum for ${origin} ${version}: $(tail -2 "${stage}/abuild.log" | tr '\n' ' ')" >&2
